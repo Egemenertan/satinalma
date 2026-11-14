@@ -2064,6 +2064,7 @@ export type Database = {
           min_stock_level: number | null
           product_id: string
           quantity: number
+          shelf_location: string | null
           updated_by: string | null
           user_id: string | null
           warehouse_id: string | null
@@ -2079,6 +2080,7 @@ export type Database = {
           min_stock_level?: number | null
           product_id: string
           quantity?: number
+          shelf_location?: string | null
           updated_by?: string | null
           user_id?: string | null
           warehouse_id?: string | null
@@ -2094,6 +2096,7 @@ export type Database = {
           min_stock_level?: number | null
           product_id?: string
           quantity?: number
+          shelf_location?: string | null
           updated_by?: string | null
           user_id?: string | null
           warehouse_id?: string | null

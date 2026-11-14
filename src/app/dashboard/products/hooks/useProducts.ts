@@ -14,6 +14,12 @@ import {
   fetchProductsInsightsBundle,
   fetchDepotStockSummary,
   fetchZimmetOwnerOptions,
+  requestProductDeletion,
+  fetchPendingProductDeletionRequest,
+  fetchPendingProductDeletionProductIds,
+  fetchAllPendingProductDeletionRequests,
+  approveProductDeletionRequest,
+  rejectProductDeletionRequest,
   type ProductFilters,
 } from '@/services/products.service'
 import type { Database } from '@/types/database.types'
@@ -142,6 +148,99 @@ export function useDeleteProduct() {
       queryClient.invalidateQueries({ queryKey: ['products'] })
       queryClient.invalidateQueries({ queryKey: ['product-stats'] })
       queryClient.invalidateQueries({ queryKey: ['products-insights-bundle'] })
+    },
+  })
+}
+
+/** Bir ürün için bekleyen silme talebi (varsa). ProductModal'da banner göstermek için. */
+export function usePendingProductDeletionRequest(productId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ['product-deletion-request', productId],
+    queryFn: () => (productId ? fetchPendingProductDeletionRequest(productId) : null),
+    enabled: enabled && !!productId,
+    staleTime: 10000,
+  })
+}
+
+/** Liste sayfasında "silme talebi var" rozeti göstermek için ürün id seti. */
+export function usePendingProductDeletionIds(productIds: string[], enabled = true) {
+  const key = [...new Set(productIds.filter(Boolean))].sort().join(',')
+  return useQuery({
+    queryKey: ['product-deletion-request-ids', key],
+    queryFn: () => fetchPendingProductDeletionProductIds(key ? key.split(',') : []),
+    enabled: enabled && key !== '',
+    staleTime: 10000,
+  })
+}
+
+/**
+ * Manage yetkili kullanıcı: tüm bekleyen silme taleplerini (ürün bilgisiyle) toplu görmek için.
+ * `allowedWarehouseIds` null = manage-all (tüm talepler); dizi = yalnızca o depolara ait + depo bağımsız talepler.
+ */
+export function useAllPendingProductDeletionRequests(
+  allowedWarehouseIds: string[] | null,
+  enabled = true
+) {
+  const key = allowedWarehouseIds === null ? 'all' : [...allowedWarehouseIds].sort().join(',')
+  return useQuery({
+    queryKey: ['product-deletion-requests-all', key],
+    queryFn: () => fetchAllPendingProductDeletionRequests(allowedWarehouseIds),
+    enabled,
+    staleTime: 10000,
+  })
+}
+
+/** Operate yetkili kullanıcı: ürün silme talebi oluşturur. */
+export function useRequestProductDeletion() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      productId,
+      warehouseId,
+      reason,
+    }: {
+      productId: string
+      warehouseId: string | null
+      reason: string
+    }) => requestProductDeletion(productId, warehouseId, reason),
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-request', variables.productId] })
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-request-ids'] })
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-requests-all'] })
+    },
+  })
+}
+
+/** Manage yetkili kullanıcı: silme talebini onaylar (ürün soft-delete olur). */
+export function useApproveProductDeletionRequest() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
+      approveProductDeletionRequest(requestId, note),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['products'] })
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-request'] })
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-request-ids'] })
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-requests-all'] })
+      queryClient.invalidateQueries({ queryKey: ['product-stats'] })
+      queryClient.invalidateQueries({ queryKey: ['products-insights-bundle'] })
+    },
+  })
+}
+
+/** Manage yetkili kullanıcı: silme talebini reddeder (ürün etkilenmez). */
+export function useRejectProductDeletionRequest() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
+      rejectProductDeletionRequest(requestId, note),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-request'] })
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-request-ids'] })
+      queryClient.invalidateQueries({ queryKey: ['product-deletion-requests-all'] })
     },
   })
 }

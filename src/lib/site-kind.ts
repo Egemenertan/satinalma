@@ -1,4 +1,39 @@
-export type SiteKind = 'site' | 'warehouse'
+/**
+ * Organizasyon Birimleri sayfasındaki 3 sekmeyi temsil eder:
+ * - site: Şantiyeler (inşaat sahaları)
+ * - company: Şirketler (ofis/depo gibi diğer kurumsal lokasyonlar)
+ * - management: Site Yönetimleri (teslim edilmiş, yönetim ofisi olan projeler)
+ */
+export type OrgUnitKind = 'site' | 'company' | 'management'
+
+/**
+ * "Site Yönetimi" sekmesine özel olarak atanan lokasyonlar.
+ * İsme göre eşleştirme yerine id ile sabitlenir; böylece benzer isimli
+ * kayıtlar (ör. "La Isla Maintenance") yanlışlıkla bu sekmeye düşmez.
+ */
+export const SITE_MANAGEMENT_SITE_IDS = [
+  '9cf48170-f37f-4fc2-91d8-fe65e5f5b921', // Courtyard Resort
+  'e8e66dc0-108a-463e-b461-b6d5b08d3beb', // La Isla (Yönetim)
+] as const
+
+const SITE_MANAGEMENT_SITE_ID_SET = new Set<string>(SITE_MANAGEMENT_SITE_IDS)
+
+export function isSiteManagementId(siteId: string | null | undefined): boolean {
+  return Boolean(siteId && SITE_MANAGEMENT_SITE_ID_SET.has(siteId))
+}
+
+export function getOrgUnitKind(site: { id: string; name: string | null | undefined }): OrgUnitKind {
+  if (isSiteManagementId(site.id)) return 'management'
+  return isConstructionSiteName(site.name) ? 'site' : 'company'
+}
+
+export function filterByOrgUnitKind<T extends { id: string }>(
+  items: T[],
+  kind: OrgUnitKind,
+  getName: (item: T) => string | null | undefined
+): T[] {
+  return items.filter((item) => getOrgUnitKind({ id: item.id, name: getName(item) }) === kind)
+}
 
 /** Şantiye depo talebinin önce ana depoya (beklemede) düştüğü siteler. */
 export const CONSTRUCTION_WAREHOUSE_QUEUE_SITE_IDS = [
@@ -52,14 +87,3 @@ export function isConstructionSiteName(name: string | null | undefined): boolean
   return CONSTRUCTION_SITE_MARKERS.some((marker) => normalized.includes(marker))
 }
 
-export function getSiteKind(name: string | null | undefined): SiteKind {
-  return isConstructionSiteName(name) ? 'site' : 'warehouse'
-}
-
-export function filterBySiteKind<T>(
-  items: T[],
-  kind: SiteKind,
-  getName: (item: T) => string | null | undefined
-): T[] {
-  return items.filter((item) => getSiteKind(getName(item)) === kind)
-}

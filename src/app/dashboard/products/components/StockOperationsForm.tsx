@@ -13,17 +13,25 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { fetchSites } from '@/services/sites.service'
-import { addStock, removeStock, transferStock, adjustStock, fetchStockByProduct } from '@/services/stock.service'
+import {
+  addStock,
+  removeStock,
+  transferStock,
+  adjustStock,
+  fetchStockByProduct,
+  fetchWarehouseStockShelfLocation,
+} from '@/services/stock.service'
 import { createClient } from '@/lib/supabase/client'
-import { ArrowDown, ArrowUp, ArrowLeftRight, Edit3, UserCheck, Upload, X, FileText, UserPlus } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowLeftRight, Edit3, UserCheck, Upload, X, FileText, UserPlus, Trash2, MapPin } from 'lucide-react'
 import { validateImageFile } from '@/lib/utils/imageUpload'
 import {
   fetchActiveZimmetsForProduct,
   fetchZimmetAvailabilityByWarehouse,
 } from '@/services/zimmet.service'
 import { ZimmetManagePanel } from './ZimmetManagePanel'
+import { useRequestProductDeletion } from '../hooks'
 
-type OperationType = 'giriş' | 'çıkış' | 'transfer' | 'düzeltme' | 'zimmet'
+type OperationType = 'giriş' | 'çıkış' | 'transfer' | 'düzeltme' | 'zimmet' | 'sil'
 
 interface StockOperationsFormProps {
   productId: string
@@ -104,6 +112,7 @@ export function StockOperationsForm({
   zimmetMode = 'primary',
 }: StockOperationsFormProps) {
   const queryClient = useQueryClient()
+  const requestDeletionMutation = useRequestProductDeletion()
   const [operationType, setOperationType] = useState<OperationType>('giriş')
   const [formData, setFormData] = useState({
     warehouse_id: '',
@@ -116,6 +125,7 @@ export function StockOperationsForm({
     serial_number: '', // Stok girişinde ürün seri no(ları); virgülle çoklu
     unit_price: '', // Birim fiyat (sadece giriş için)
     currency: 'TRY', // Para birimi (sadece giriş için)
+    shelf_location: '', // Raf konumu (sadece giriş için, ilk kez giriliyorsa)
     reason: '',
   })
   const [invoiceFiles, setInvoiceFiles] = useState<File[]>([])
@@ -128,6 +138,14 @@ export function StockOperationsForm({
     queryFn: () => fetchActiveZimmetsForProduct(productId),
     enabled: !!productId && operationType === 'zimmet',
   })
+
+  // Seçili depoda bu ürün için daha önce girilmiş raf konumu var mı? (sadece stok girişi)
+  const { data: existingShelfLocation, isLoading: isLoadingShelfLocation } = useQuery({
+    queryKey: ['warehouse-stock-shelf-location', productId, formData.warehouse_id],
+    queryFn: () => fetchWarehouseStockShelfLocation(productId, formData.warehouse_id),
+    enabled: !!productId && !!formData.warehouse_id && operationType === 'giriş',
+  })
+
 
   const {
     data: zimmetAvailability = [],
@@ -264,7 +282,8 @@ export function StockOperationsForm({
               data.unit_price ? parseFloat(data.unit_price) : undefined,
               data.currency || 'TRY',
               invoiceFiles,
-              data.serial_number?.trim() || undefined
+              data.serial_number?.trim() || undefined,
+              data.shelf_location?.trim() || undefined
             )
             return { success: true }
           }
@@ -279,7 +298,8 @@ export function StockOperationsForm({
             data.unit_price ? parseFloat(data.unit_price) : undefined,
             data.currency || 'TRY',
             invoiceFiles,
-            data.serial_number?.trim() || undefined
+            data.serial_number?.trim() || undefined,
+            data.shelf_location?.trim() || undefined
           )
         }
         case 'çıkış':
@@ -392,6 +412,7 @@ export function StockOperationsForm({
       queryClient.invalidateQueries({ queryKey: ['product-inventory', productId] })
       queryClient.invalidateQueries({ queryKey: ['product-active-zimmets', productId] })
       queryClient.invalidateQueries({ queryKey: ['product-zimmet-availability', productId] })
+      queryClient.invalidateQueries({ queryKey: ['warehouse-stock-shelf-location', productId] })
       
       alert(
         operationType === 'zimmet' && zimmetMode === 'sub'
@@ -411,6 +432,7 @@ export function StockOperationsForm({
         serial_number: '',
         unit_price: '',
         currency: 'TRY',
+        shelf_location: '',
         reason: '',
       })
       // Önizleme URL'lerini temizle
@@ -434,6 +456,30 @@ export function StockOperationsForm({
 
     if (allowedOperations?.length && !allowedOperations.includes(operationType)) {
       alert('Bu işlem için yetkiniz yok')
+      return
+    }
+
+    if (operationType === 'sil') {
+      if (!formData.reason.trim()) {
+        alert('Lütfen silme nedenini girin')
+        return
+      }
+      const warehouseId = formData.warehouse_id || warehouseIds?.[0] || defaultWarehouseId || null
+      requestDeletionMutation.mutate(
+        { productId, warehouseId, reason: formData.reason.trim() },
+        {
+          onSuccess: () => {
+            alert('✅ Silme talebi oluşturuldu. Manage yetkili kullanıcının onayı bekleniyor.')
+            setFormData((prev) => ({ ...prev, reason: '' }))
+            onSuccess?.()
+          },
+          onError: (error) => {
+            console.error('Product deletion request error:', error)
+            const message = error instanceof Error ? error.message : 'Silme talebi oluşturulamadı'
+            alert(`❌ Hata: ${message}`)
+          },
+        }
+      )
       return
     }
 
@@ -515,6 +561,7 @@ export function StockOperationsForm({
       serial_number: '',
       unit_price: '',
       currency: 'TRY',
+      shelf_location: '',
       reason: '',
     })
     setInvoiceFiles([])
@@ -606,6 +653,12 @@ export function StockOperationsForm({
       label: 'Zimmet Ver',
       quantityLabel: 'Zimmet Miktarı',
     },
+    sil: {
+      icon: Trash2,
+      color: 'from-rose-700 to-red-600',
+      label: 'Kayıt Silme',
+      quantityLabel: '',
+    },
   }
 
   const config = operationConfig[operationType]
@@ -647,7 +700,11 @@ export function StockOperationsForm({
             >
               <Icon className="w-5 h-5" />
               <span className="text-xs">
-                {zimmetMode === 'sub' && type === 'zimmet' ? 'Alt Zimmet' : type}
+                {zimmetMode === 'sub' && type === 'zimmet'
+                  ? 'Alt Zimmet'
+                  : type === 'sil'
+                    ? 'Kayıt Sil'
+                    : type}
               </span>
             </button>
           )
@@ -663,6 +720,22 @@ export function StockOperationsForm({
           <p className="text-lg font-semibold text-gray-900 mt-1">{productName}</p>
         </div>
 
+        {operationType === 'sil' && (
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4">
+            <p className="text-sm font-semibold text-red-800 flex items-center gap-2">
+              <Trash2 className="w-4 h-4" />
+              Kayıt silme talebi
+            </p>
+            <p className="text-xs text-red-700 mt-1.5 leading-relaxed">
+              Bu ürün için silme talebi oluşturulur. Ürün, yetkili bir yönetici (manage) onaylamadan
+              silinmez. Onaylanırsa ürün artık listelerde ve raporlarda görünmez; kayıt veritabanından
+              kalıcı olarak silinmez, sadece gizlenir.
+            </p>
+          </div>
+        )}
+
+        {operationType !== 'sil' && (
+        <>
         {operationType === 'zimmet' && zimmetMode === 'sub' && (
           <div className="rounded-2xl border border-gray-200 bg-gray-50 px-5 py-4">
             <p className="text-sm font-semibold text-gray-900">Alt zimmet</p>
@@ -740,7 +813,13 @@ export function StockOperationsForm({
             onValueChange={(value) => {
               if (warehouseLocked) return
               setWarehouseTouched(true)
-              handleChange('warehouse_id', value === 'none' ? '' : value)
+              // Depo değişince önceki depo için yazılmış raf girişini de temizle
+              // (farklı depoya karışmasın; her depo girişi kendi raf konumunu okur/yazar).
+              setFormData((prev) => ({
+                ...prev,
+                warehouse_id: value === 'none' ? '' : value,
+                shelf_location: '',
+              }))
             }}
           >
             <SelectTrigger className="mt-2 border-0 bg-gray-50/50 focus:bg-white transition-all rounded-xl">
@@ -890,6 +969,40 @@ export function StockOperationsForm({
                 ))}
               </SelectContent>
             </Select>
+          </div>
+        )}
+
+        {/* Raf Konumu (Sadece Stok Girişi için) */}
+        {operationType === 'giriş' && formData.warehouse_id && (
+          <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-gray-200/50 shadow-sm">
+            <Label htmlFor="shelf_location" className="text-xs font-medium text-gray-500">
+              Raf Konumu
+            </Label>
+            {isLoadingShelfLocation ? (
+              <p className="mt-2 text-sm text-gray-400">Kontrol ediliyor...</p>
+            ) : existingShelfLocation ? (
+              <div className="mt-2 flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-100 px-3.5 py-2.5">
+                <MapPin className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                <span className="text-sm font-semibold text-emerald-800">{existingShelfLocation}</span>
+                <span className="text-xs text-emerald-600">bu ürünün bu depodaki kayıtlı rafı</span>
+              </div>
+            ) : (
+              <>
+                <Input
+                  id="shelf_location"
+                  value={formData.shelf_location}
+                  onChange={(e) => handleChange('shelf_location', e.target.value.toUpperCase())}
+                  placeholder="Örn: A5 (A blok, 5. raf)"
+                  className="mt-2 border-0 bg-gray-50/50 focus:bg-white transition-all rounded-xl font-mono text-sm"
+                  maxLength={20}
+                  autoComplete="off"
+                />
+                <p className="text-xs text-gray-500 mt-2">
+                  Bu ürün için bu depoda henüz raf konumu girilmemiş. Girerseniz kaydedilir ve bundan
+                  sonra burada gösterilir.
+                </p>
+              </>
+            )}
           </div>
         )}
 
@@ -1128,36 +1241,48 @@ export function StockOperationsForm({
             </div>
           </div>
         )}
+        </>
+        )}
 
         {/* Açıklama */}
         <div className="bg-white/80 backdrop-blur-xl rounded-2xl p-5 border border-gray-200/50 shadow-sm">
           <Label htmlFor="reason" className="text-xs font-medium text-gray-500">
-            {operationType === 'düzeltme' ? 'Düzeltme Nedeni *' : 'Açıklama (Opsiyonel)'}
+            {operationType === 'düzeltme'
+              ? 'Düzeltme Nedeni *'
+              : operationType === 'sil'
+                ? 'Silme Nedeni *'
+                : 'Açıklama (Opsiyonel)'}
           </Label>
           <Textarea
             id="reason"
             value={formData.reason}
             onChange={(e) => handleChange('reason', e.target.value)}
-            placeholder="Giriş nedeni veya açıklama..."
+            placeholder={
+              operationType === 'sil'
+                ? 'Bu ürünü neden silmek istiyorsunuz?'
+                : 'Giriş nedeni veya açıklama...'
+            }
             rows={3}
             className="mt-2 border-0 bg-gray-50/50 focus:bg-white transition-all rounded-xl resize-none"
-            required={operationType === 'düzeltme'}
+            required={operationType === 'düzeltme' || operationType === 'sil'}
           />
         </div>
 
         {/* Submit Button */}
         <Button
           type="submit"
-          disabled={stockMutation.isPending || isLoadingSites}
+          disabled={stockMutation.isPending || requestDeletionMutation.isPending || isLoadingSites}
           className={`
       w-full py-6 rounded-full font-medium text-lg shadow-lg hover:shadow-xl transition-all
             bg-gradient-to-r ${config.color} text-white
           `}
         >
           <OperationIcon className="w-5 h-5 mr-2" />
-          {stockMutation.isPending
+          {stockMutation.isPending || requestDeletionMutation.isPending
             ? 'İşleniyor...'
-            : `${config.label} Yap`}
+            : operationType === 'sil'
+              ? 'Silme Talebi Gönder'
+              : `${config.label} Yap`}
         </Button>
       </form>
     </div>

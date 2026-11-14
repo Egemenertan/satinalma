@@ -14,11 +14,12 @@ import {
   TrendingUp, 
   TrendingDown, 
   AlertCircle,
-  Building2,
-  Hash,
-  Box,
+  Building2, 
+  Hash, 
+  Box, 
   ArrowUpDown,
-  Check
+  Check,
+  Trash2
 } from 'lucide-react'
 import type { ProductWithStock } from '../types'
 import Image from 'next/image'
@@ -122,6 +123,17 @@ interface ProductsTableProps {
    * zimmet: yalnızca aktif zimmet adedi (görüntüleme yetkisi).
    */
   ownWarehouseQuantity?: 'stock' | 'zimmet'
+  /** manage yetkili kullanıcıya: bekleyen silme talebi olan ürün id'leri. */
+  pendingDeletionProductIds?: Set<string>
+}
+
+function DeletionRequestBadge() {
+  return (
+    <Badge className="bg-red-50 text-red-600 border border-red-200 rounded-full px-2 py-0.5 text-[11px] gap-1 w-fit">
+      <Trash2 className="w-3 h-3" />
+      Silme talebi
+    </Badge>
+  )
 }
 
 function OwnWarehouseStock({
@@ -151,6 +163,7 @@ export function ProductsTable({
   selectingAllFiltered = false,
   ownWarehouseView = false,
   ownWarehouseQuantity = 'zimmet',
+  pendingDeletionProductIds,
 }: ProductsTableProps) {
   const [sortField, setSortField] = useState<'name' | 'sku' | 'brand' | 'stock' | 'bosta' | 'site'>('name')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc')
@@ -465,6 +478,11 @@ export function ProductsTable({
                     {product.description && (
                       <div className="text-xs text-gray-500 line-clamp-1">{product.description}</div>
                     )}
+                    {pendingDeletionProductIds?.has(product.id) && (
+                      <div className="mt-1">
+                        <DeletionRequestBadge />
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -610,6 +628,11 @@ export function ProductsTable({
                     <div className="font-normal text-gray-800 line-clamp-2">{product.name}</div>
                     {product.brand && (
                       <div className="text-sm text-gray-600">{product.brand.name}</div>
+                    )}
+                    {pendingDeletionProductIds?.has(product.id) && (
+                      <div className="mt-1">
+                        <DeletionRequestBadge />
+                      </div>
                     )}
                   </div>
                 </div>

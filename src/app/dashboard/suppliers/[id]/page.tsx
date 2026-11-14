@@ -16,6 +16,7 @@ const supabase = createClient()
 import { useToast } from '@/components/ui/toast'
 import FullScreenImageViewer from '@/components/FullScreenImageViewer'
 import { SupplierContractsPanel } from '@/components/contracts/SupplierContractsPanel'
+import { LinasoftInvoiceComparison } from '@/components/suppliers/LinasoftInvoiceComparison'
 import { fetchSupplierLiveMetrics } from '@/services/supplier-performance.service'
 import {
   emptySupplierMetrics,
@@ -710,6 +711,8 @@ export default function SupplierDetailPage({ params: paramsPromise }: { params: 
           </p>
         </div>
       </div>
+
+      <LinasoftInvoiceComparison supplierId={params.id} />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm">

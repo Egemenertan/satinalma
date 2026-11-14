@@ -243,7 +243,8 @@ export async function updateStockWithMovement(
   unitPrice?: number,
   currency?: string,
   invoiceFiles?: File[],
-  serialNumber?: string
+  serialNumber?: string,
+  shelfLocation?: string
 ): Promise<WarehouseStock> {
   const supabase = createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -252,7 +253,7 @@ export async function updateStockWithMovement(
   // user_id null = depo stoğu (zimmet satırlarıyla karışmasın)
   const { data: currentStock, error: currentStockError } = await supabase
     .from('warehouse_stock')
-    .select('id, quantity, condition_breakdown, assigned_breakdown')
+    .select('id, quantity, condition_breakdown, assigned_breakdown, shelf_location')
     .eq('product_id', productId)
     .eq('warehouse_id', warehouseId)
     .is('user_id', null)
@@ -301,12 +302,19 @@ export async function updateStockWithMovement(
     newAssignedBreakdown[assignedTo] = employeeBreakdown
   }
 
+  // Raf konumu: zaten kayıtlıysa üzerine yazılmaz, yalnızca ilk kez giriliyorsa kaydedilir.
+  const trimmedShelfLocation = shelfLocation?.trim() || undefined
+  const nextShelfLocation = currentStock?.shelf_location
+    ? undefined
+    : trimmedShelfLocation
+
   // Stok güncelle
   const stockData: WarehouseStockUpdate = {
     quantity: newQuantity,
     updated_by: user?.id,
     condition_breakdown: newBreakdown as any,
     assigned_breakdown: newAssignedBreakdown as any,
+    ...(nextShelfLocation ? { shelf_location: nextShelfLocation } : {}),
   }
 
   let updatedStock: WarehouseStock | null = null
@@ -450,6 +458,31 @@ export async function updateStockWithMovement(
 }
 
 /**
+ * Ürünün seçili depodaki raf konumunu getirir (örn. "A5"). Hiç girilmemişse null döner.
+ */
+export async function fetchWarehouseStockShelfLocation(
+  productId: string,
+  warehouseId: string
+): Promise<string | null> {
+  if (!productId || !warehouseId) return null
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from('warehouse_stock')
+    .select('shelf_location')
+    .eq('product_id', productId)
+    .eq('warehouse_id', warehouseId)
+    .is('user_id', null)
+    .maybeSingle()
+
+  if (error) {
+    console.error('Raf konumu okunamadı:', error)
+    throw error
+  }
+
+  return (data as { shelf_location: string | null } | null)?.shelf_location ?? null
+}
+
+/**
  * Stok girişi
  */
 export async function addStock(
@@ -463,7 +496,8 @@ export async function addStock(
   unitPrice?: number,
   currency?: string,
   invoiceFiles?: File[],
-  serialNumber?: string
+  serialNumber?: string,
+  shelfLocation?: string
 ): Promise<WarehouseStock> {
   return await updateStockWithMovement(
     productId,
@@ -479,7 +513,8 @@ export async function addStock(
     unitPrice,
     currency,
     invoiceFiles,
-    serialNumber
+    serialNumber,
+    shelfLocation
   )
 }
 
@@ -494,7 +529,8 @@ export async function addStockIntoOperatedWarehouse(
   unitPrice?: number,
   currency?: string,
   invoiceFiles?: File[],
-  serialNumber?: string
+  serialNumber?: string,
+  shelfLocation?: string
 ) {
   const supabase = createClient()
   const { data: movementId, error } = await supabase.rpc('add_stock_into_operated_warehouse', {
@@ -507,6 +543,7 @@ export async function addStockIntoOperatedWarehouse(
     p_unit_price: unitPrice ?? null,
     p_currency: currency ?? 'TRY',
     p_serial_number: serialNumber ?? null,
+    p_shelf_location: shelfLocation?.trim() || null,
   })
   if (error) throw new Error(error.message)
 

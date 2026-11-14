@@ -19,6 +19,8 @@ import { createClient } from '@/lib/supabase/client'
 import { invalidateSuppliersCache } from '@/lib/cache'
 import { createSubcontractor } from '@/services/contracts.service'
 import { fetchSupplierLiveMetricsMap } from '@/services/supplier-performance.service'
+import { fetchSupplierMaterialOrders } from '@/services/supplier-material-search.service'
+import { productNamesMatch } from '@/lib/supplier-purchase-history'
 import {
   emptySupplierMetrics,
   formatInvoiceTotals,
@@ -35,6 +37,7 @@ import {
   FileText,
   Hammer,
   Loader2,
+  Package,
   Pencil,
   Plus,
   Search,
@@ -156,6 +159,26 @@ function contactSummary(supplier: Supplier, query: string) {
   return supplier.email || supplier.phone || 'İletişim yok'
 }
 
+function MaterialMatchBadges({ materials }: { materials: string[] }) {
+  if (materials.length === 0) return null
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1">
+      {materials.slice(0, 2).map((material) => (
+        <span
+          key={material}
+          className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-elegant-black"
+        >
+          <Package className="h-3 w-3 shrink-0" />
+          {material}
+        </span>
+      ))}
+      {materials.length > 2 && (
+        <span className="text-[11px] font-medium text-elegant-gray-500">+{materials.length - 2}</span>
+      )}
+    </span>
+  )
+}
+
 function initials(name: string) {
   return name
     .trim()
@@ -260,6 +283,15 @@ export default function SupplierManagement() {
     errorRetryCount: 2,
   })
 
+  // Malzeme adına göre arama: "15 15 tuğla" yazınca bu malzemeyi daha önce
+  // sipariş almış tedarikçileri/taşeronları da listeye dahil eder.
+  const { data: materialOrders = [] } = useSWR('supplier_material_orders', fetchSupplierMaterialOrders, {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: true,
+    dedupingInterval: 120_000,
+    errorRetryCount: 2,
+  })
+
   const setListKind = (kind: PartyKind) => {
     const href = kind === 'subcontractor' ? '/dashboard/suppliers?tab=taseronlar' : '/dashboard/suppliers'
     router.replace(href, { scroll: false })
@@ -309,6 +341,24 @@ export default function SupplierManagement() {
     }
   }, [suppliers])
 
+  // Yazılan metinle eşleşen malzemeleri daha önce sipariş alan tedarikçileri bulur.
+  const materialMatchesBySupplier = useMemo(() => {
+    const map = new Map<string, string[]>()
+    const trimmed = query.trim()
+    if (trimmed.length < 2) return map
+
+    for (const order of materialOrders) {
+      if (!productNamesMatch(trimmed, order.materialName)) continue
+      const existing = map.get(order.supplierId)
+      if (existing) {
+        if (!existing.includes(order.materialName)) existing.push(order.materialName)
+      } else {
+        map.set(order.supplierId, [order.materialName])
+      }
+    }
+    return map
+  }, [materialOrders, query])
+
   const visibleSuppliers = useMemo(() => {
     return suppliers
       .filter((supplier) => {
@@ -316,7 +366,10 @@ export default function SupplierManagement() {
         if (status === 'pending') return !supplier.is_approved
         return true
       })
-      .filter((supplier) => supplierMatches(supplier, query))
+      .filter(
+        (supplier) =>
+          supplierMatches(supplier, query) || (materialMatchesBySupplier.get(supplier.id)?.length ?? 0) > 0
+      )
       .sort((a, b) => {
         const metricsA = metricsMap[a.id] ?? emptySupplierMetrics(a.id)
         const metricsB = metricsMap[b.id] ?? emptySupplierMetrics(b.id)
@@ -326,7 +379,7 @@ export default function SupplierManagement() {
         if (invoiceB !== invoiceA) return invoiceB - invoiceA
         return a.name.localeCompare(b.name, 'tr')
       })
-  }, [suppliers, query, status, metricsMap])
+  }, [suppliers, query, status, metricsMap, materialMatchesBySupplier])
 
   const hasQuery = query.trim().length > 0
   const filtersActive = hasQuery || status !== 'all'
@@ -555,8 +608,8 @@ export default function SupplierManagement() {
                     event.currentTarget.blur()
                   }
                 }}
-                placeholder="Ad, kod, yetkili, e-posta veya telefon"
-                aria-label={isSubcontractor ? 'Taşeron ara' : 'Tedarikçi ara'}
+                placeholder="Ad, kod, yetkili, e-posta, telefon veya malzeme (ör. 15 15 tuğla)"
+                aria-label={isSubcontractor ? 'Taşeron veya malzemeye göre ara' : 'Tedarikçi veya malzemeye göre ara'}
                 className="h-11 w-full rounded-xl border border-elegant-gray-200 bg-elegant-gray-50 pl-10 pr-10 text-sm text-elegant-black outline-none transition-colors placeholder:text-elegant-gray-400 focus:border-elegant-gray-400 focus:bg-white focus:ring-2 focus:ring-primary/40"
               />
               {hasQuery && (
@@ -668,6 +721,7 @@ export default function SupplierManagement() {
                           ? `${supplier.contact_person} · ${contactSummary(supplier, query)}`
                           : supplier.contact_person || contactSummary(supplier, query)}
                       </span>
+                      <MaterialMatchBadges materials={materialMatchesBySupplier.get(supplier.id) ?? []} />
                       <span className="mt-1 block text-xs text-elegant-gray-400">
                         {(() => {
                           const metrics = metricsMap[supplier.id] ?? emptySupplierMetrics(supplier.id)
@@ -719,6 +773,7 @@ export default function SupplierManagement() {
                             <div className="truncate text-xs text-elegant-gray-500">
                               {supplier.code || 'Kod yok'}
                             </div>
+                            <MaterialMatchBadges materials={materialMatchesBySupplier.get(supplier.id) ?? []} />
                           </div>
                         </div>
                       </td>

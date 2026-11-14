@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { createClient } from '@/lib/supabase/client'
 import { invalidateSitesCache } from '@/lib/cache'
 import { SiteKindTabs } from '@/components/SiteKindTabs'
-import { filterBySiteKind, type SiteKind } from '@/lib/site-kind'
+import { filterByOrgUnitKind, type OrgUnitKind } from '@/lib/site-kind'
 import { enrichSiteImagesFromCatalog, getDPointHeroPublicUrl } from '@/lib/site-images'
 import { 
   Building2, 
@@ -167,7 +167,7 @@ const fetchSitesWithStats = async () => {
 
 export default function SitesPage() {
   const [searchTerm, setSearchTerm] = useState('')
-  const [locationKind, setLocationKind] = useState<SiteKind>('site')
+  const [locationKind, setLocationKind] = useState<OrgUnitKind>('site')
   const router = useRouter()
 
   // SWR ile cache'li sites verisi
@@ -218,12 +218,34 @@ export default function SitesPage() {
     }
   }, [])
 
-  const sitesByKind = filterBySiteKind(sites || [], locationKind, (site) => site.name)
-  const constructionCount = filterBySiteKind(sites || [], 'site', (site) => site.name).length
-  const warehouseCount = filterBySiteKind(sites || [], 'warehouse', (site) => site.name).length
-  const isWarehouseTab = locationKind === 'warehouse'
-  const locationLabel = isWarehouseTab ? 'Depo' : 'Şantiye'
-  const locationLabelPlural = isWarehouseTab ? 'Depolar' : 'Şantiyeler'
+  const ORG_UNIT_LABELS: Record<OrgUnitKind, { singular: string; plural: string; description: string; mobileDescription: string }> = {
+    site: {
+      singular: 'Şantiye',
+      plural: 'Şantiyeler',
+      description: 'Şantiye Listesi — Detaylı İstatistikler Ve Teklifler İçin Bir Şantiyeye Tıklayın',
+      mobileDescription: 'Detaylar İçin Şantiye Kartına Dokunun Veya Tıklayın',
+    },
+    company: {
+      singular: 'Şirket',
+      plural: 'Şirketler',
+      description: 'Şirket Listesi — Detaylı İstatistikler İçin Bir Şirkete Tıklayın',
+      mobileDescription: 'Detaylar İçin Şirket Kartına Dokunun Veya Tıklayın',
+    },
+    management: {
+      singular: 'Site Yönetimi',
+      plural: 'Site Yönetimleri',
+      description: 'Site Yönetimi Listesi — Detaylı İstatistikler İçin Bir Site Yönetimine Tıklayın',
+      mobileDescription: 'Detaylar İçin Site Yönetimi Kartına Dokunun Veya Tıklayın',
+    },
+  }
+
+  const sitesByKind = filterByOrgUnitKind(sites || [], locationKind, (site) => site.name)
+  const constructionCount = filterByOrgUnitKind(sites || [], 'site', (site) => site.name).length
+  const companyCount = filterByOrgUnitKind(sites || [], 'company', (site) => site.name).length
+  const managementCount = filterByOrgUnitKind(sites || [], 'management', (site) => site.name).length
+  const activeLabels = ORG_UNIT_LABELS[locationKind]
+  const locationLabel = activeLabels.singular
+  const locationLabelPlural = activeLabels.plural
 
   const filteredSites = sitesByKind.filter((site) =>
     site.name.toLowerCase().includes(searchTerm.toLowerCase())
@@ -300,12 +322,10 @@ export default function SitesPage() {
         <div className="hidden sm:flex items-center justify-between">
           <div>
             <h1 className="text-4xl font-semibold text-gray-900 pb-3 border-b-2 border-[#00E676] inline-block">
-              {locationLabelPlural}
+              Organizasyon Birimleri
             </h1>
             <p className="text-gray-600 mt-4 text-base">
-              {isWarehouseTab
-                ? 'Depo Listesi — Detaylı İstatistikler İçin Bir Depoya Tıklayın'
-                : 'Şantiye Listesi — Detaylı İstatistikler Ve Teklifler İçin Bir Şantiyeye Tıklayın'}
+              {activeLabels.description}
             </p>
           </div>
         </div>
@@ -314,12 +334,10 @@ export default function SitesPage() {
         <div className="sm:hidden space-y-4">
           <div>
             <h1 className="text-4xl font-semibold text-gray-900 pb-2 border-b-2 border-[#00E676] inline-block">
-              {locationLabelPlural}
+              Organizasyon Birimleri
             </h1>
             <p className="text-gray-600 mt-4 text-sm">
-              {isWarehouseTab
-                ? 'Detaylar İçin Depo Kartına Dokunun Veya Tıklayın'
-                : 'Detaylar İçin Şantiye Kartına Dokunun Veya Tıklayın'}
+              {activeLabels.mobileDescription}
             </p>
           </div>
         </div>
@@ -332,7 +350,8 @@ export default function SitesPage() {
           setSearchTerm('')
         }}
         siteCount={constructionCount}
-        warehouseCount={warehouseCount}
+        companyCount={companyCount}
+        managementCount={managementCount}
       />
 
       {/* Stats Cards */}

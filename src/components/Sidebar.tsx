@@ -83,13 +83,13 @@ const getNavigation = (pendingCount: number, userRole: string, extraMenuIds: str
     },
     {
       id: 'sites',
-      title: 'Şantiyeler',
+      title: 'Organizasyon Birimleri',
       href: '/dashboard/sites',
       icon: Building2
     },
     {
       id: 'suppliers',
-      title: 'Tedarikçiler',
+      title: 'Dış Paydaşlar',
       href: '/dashboard/suppliers',
       icon: Users
     },
@@ -113,7 +113,7 @@ const getNavigation = (pendingCount: number, userRole: string, extraMenuIds: str
     },
     {
       id: 'products',
-      title: 'Ürünler',
+      title: 'Stok Yönetimi',
       href: '/dashboard/products',
       icon: Package
     },

@@ -12,4 +12,5 @@ export * from './ProductStatsCards'
 export * from './ProductsInsights'
 export * from './ProductForm'
 export * from './StockOperationsForm'
+export * from './ProductDeletionRequestsPanel'
 

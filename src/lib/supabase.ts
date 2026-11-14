@@ -1006,6 +1006,60 @@ export type Database = {
           },
         ]
       }
+      product_deletion_requests: {
+        Row: {
+          id: string
+          product_id: string
+          warehouse_id: string | null
+          requested_by: string
+          reason: string
+          status: string
+          resolved_by: string | null
+          resolved_at: string | null
+          resolution_note: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          product_id: string
+          warehouse_id?: string | null
+          requested_by: string
+          reason: string
+          status?: string
+          resolved_by?: string | null
+          resolved_at?: string | null
+          resolution_note?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          product_id?: string
+          warehouse_id?: string | null
+          requested_by?: string
+          reason?: string
+          status?: string
+          resolved_by?: string | null
+          resolved_at?: string | null
+          resolution_note?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "product_deletion_requests_requested_by_fkey"
+            columns: ["requested_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "product_deletion_requests_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1042,6 +1096,7 @@ export type Database = {
           p_unit_price?: number | null
           p_currency?: string | null
           p_serial_number?: string | null
+          p_shelf_location?: string | null
         }
         Returns: string
       }
@@ -1068,6 +1123,28 @@ export type Database = {
           p_today: string
         }
         Returns: Json
+      }
+      request_product_deletion: {
+        Args: {
+          p_product_id: string
+          p_warehouse_id: string | null
+          p_reason: string
+        }
+        Returns: Database["public"]["Tables"]["product_deletion_requests"]["Row"]
+      }
+      approve_product_deletion_request: {
+        Args: {
+          p_request_id: string
+          p_note?: string | null
+        }
+        Returns: undefined
+      }
+      reject_product_deletion_request: {
+        Args: {
+          p_request_id: string
+          p_note?: string | null
+        }
+        Returns: undefined
       }
     }
     Enums: {

@@ -12,7 +12,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Plus, Building2, Package, Boxes, Wrench, ClipboardCheck, UserPlus, ChevronDown, Loader2 } from 'lucide-react'
+import { Plus, Building2, Package, Boxes, Wrench, ClipboardCheck, UserPlus, ChevronDown, Loader2, Trash2 } from 'lucide-react'
 import {
   useProducts,
   useProductModal,
@@ -21,6 +21,8 @@ import {
   useUpdateProduct,
   useProductsInsights,
   useDepotStockSummary,
+  usePendingProductDeletionIds,
+  useAllPendingProductDeletionRequests,
 } from './hooks'
 import { useToast } from '@/components/ui/toast'
 import { createClient } from '@/lib/supabase/client'
@@ -35,6 +37,7 @@ import {
   ProductsTable,
   ProductModal,
   ProductsInsights,
+  ProductDeletionRequestsPanel,
 } from './components'
 import BulkZimmetModal from '@/components/BulkZimmetModal'
 import { ZimmetReportModal } from './components/ZimmetReportModal'
@@ -64,6 +67,7 @@ export default function ProductsPage() {
   const [showZimmetReportModal, setShowZimmetReportModal] = useState(false)
   const [showTerminationModal, setShowTerminationModal] = useState(false)
   const [showOperationsMenu, setShowOperationsMenu] = useState(false)
+  const [showDeletionRequestsPanel, setShowDeletionRequestsPanel] = useState(false)
   const supabase = createClient()
 
   const {
@@ -205,6 +209,9 @@ export default function ProductsPage() {
   const totalCount = productsData?.totalCount || 0
   const totalPages = productsData?.totalPages || 1
 
+  // manage yetkili kullanıcıya listede "silme talebi" rozeti göstermek için.
+  const visibleProductIds = useMemo(() => products.map((p) => p.id), [products])
+
   const isRestrictedView = warehouseAccess.isRestricted && warehouseAccess.warehouseIds.length > 0
   const canManageProducts = warehouseAccess.canManageProducts
   const canCreateProduct =
@@ -225,6 +232,31 @@ export default function ProductsPage() {
     : warehouseAccess.operateWarehouseIds
   const canReceiveInbound =
     !warehouseAccess.canManageAll && managesViewedWarehouse && !operatesViewedWarehouse
+  // manage yetkili / tüm depoları yöneten kullanıcı: ürün silme taleplerini onaylayıp reddedebilir.
+  // Not: manageWarehouseIds, operate yetkisini de içerir (bkz. warehouse-access.ts);
+  // bu yüzden salt "operate" yetkili kullanıcıyı dışarıda tutmak için operatesViewedWarehouse hariç tutulur.
+  const canReviewProductDeletion =
+    canManageProducts || (managesViewedWarehouse && !operatesViewedWarehouse)
+  // Gerçekten "manage" yetkisi olan depolar (operate hariç) — görüntülenen depo filtresinden bağımsız,
+  // sağ üstteki toplu "Silme Talepleri" panelinin görünürlüğü ve kapsamı için.
+  const strictManageWarehouseIds = useMemo(
+    () =>
+      warehouseAccess.manageWarehouseIds.filter(
+        (id) => !warehouseAccess.operateWarehouseIds.includes(id)
+      ),
+    [warehouseAccess]
+  )
+  const hasProductDeletionReviewAccess = canManageProducts || strictManageWarehouseIds.length > 0
+  const deletionReviewAllowedWarehouseIds = canManageProducts ? null : strictManageWarehouseIds
+  const { data: allPendingDeletionRequests } = useAllPendingProductDeletionRequests(
+    deletionReviewAllowedWarehouseIds,
+    hasProductDeletionReviewAccess
+  )
+  // manage kullanıcıya listede "silme talebi" rozeti göstermek için bekleyen talep id'leri.
+  const { data: pendingDeletionProductIds } = usePendingProductDeletionIds(
+    visibleProductIds,
+    canReviewProductDeletion && visibleProductIds.length > 0
+  )
   const showDepotSwitcher = warehouseAccess.canManageAll || warehouseAccess.warehouseIds.length > 1
   const historySiteIds = useMemo(() => {
     if (!warehouseAccess.loaded) return []
@@ -354,6 +386,21 @@ export default function ProductsPage() {
           <Badge variant="secondary" className="bg-gray-100 text-gray-700 px-4 py-2">
             {totalCount} Ürün
           </Badge>
+          {warehouseAccess.loaded && hasProductDeletionReviewAccess && (
+            <Button
+              variant="outline"
+              onClick={() => setShowDeletionRequestsPanel(true)}
+              className="h-10 rounded-sm px-4 text-sm font-medium border-red-200 text-red-700 hover:bg-red-50 hover:text-red-700 relative"
+            >
+              <Trash2 className="h-4 w-4" />
+              Silme Talepleri
+              {Boolean(allPendingDeletionRequests?.length) && (
+                <Badge className="ml-1 bg-red-600 text-white rounded-full px-2 py-0 text-[11px] h-5 min-w-5 flex items-center justify-center">
+                  {allPendingDeletionRequests!.length}
+                </Badge>
+              )}
+            </Button>
+          )}
           {warehouseAccess.loaded && canCreateProduct && (
             <Button
               onClick={handleOpenCreateModal}
@@ -699,6 +746,7 @@ export default function ProductsPage() {
             selectingAllFiltered={selectingAllFiltered}
             ownWarehouseView={isRestrictedView}
             ownWarehouseQuantity={managesViewedWarehouse ? 'stock' : 'zimmet'}
+            pendingDeletionProductIds={pendingDeletionProductIds}
           />
           </div>
 
@@ -764,6 +812,7 @@ export default function ProductsPage() {
               : undefined
         }
         scopeWarehouseIds={isRestrictedView ? warehouseAccess.warehouseIds : undefined}
+        canReviewProductDeletion={canReviewProductDeletion}
       />
 
       {canBulkZimmet && showBulkActions && (
@@ -844,6 +893,16 @@ export default function ProductsPage() {
         onCompleted={() => {
           queryClient.invalidateQueries({ queryKey: ['products'] })
           queryClient.invalidateQueries({ queryKey: ['products-insights-bundle'] })
+        }}
+      />
+
+      <ProductDeletionRequestsPanel
+        open={showDeletionRequestsPanel}
+        onOpenChange={setShowDeletionRequestsPanel}
+        allowedWarehouseIds={deletionReviewAllowedWarehouseIds}
+        onProductClick={(productId) => {
+          setShowDeletionRequestsPanel(false)
+          window.setTimeout(() => handleOpenViewModal(productId), 180)
         }}
       />
     </div>

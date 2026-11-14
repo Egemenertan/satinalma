@@ -20,8 +20,16 @@ import {
   X,
   TrendingDown,
   AlertCircle,
+  Trash2,
+  Check,
+  Ban,
 } from 'lucide-react'
-import { useProduct } from '../hooks'
+import {
+  useProduct,
+  usePendingProductDeletionRequest,
+  useApproveProductDeletionRequest,
+  useRejectProductDeletionRequest,
+} from '../hooks'
 import { useQuery } from '@tanstack/react-query'
 import { fetchStockByProduct, fetchStockMovements } from '@/services/stock.service'
 import type { ProductModalTab } from '../hooks/useProductModal'
@@ -50,6 +58,8 @@ interface ProductModalProps {
   inboundWarehouseIds?: string[]
   /** Depoya bağlı kullanıcı: stok durumu yalnızca bu depolarla sınırlı */
   scopeWarehouseIds?: string[]
+  /** manage yetkili / canManageProducts: bekleyen silme talebini onaylayıp/reddedebilir. */
+  canReviewProductDeletion?: boolean
 }
 
 export function ProductModal({
@@ -68,9 +78,49 @@ export function ProductModal({
   depotOperate = false,
   inboundWarehouseIds,
   scopeWarehouseIds,
+  canReviewProductDeletion = false,
 }: ProductModalProps) {
   const { data: product, isLoading } = useProduct(productId)
   const isBulkOperation = selectedProductIds.length > 1
+
+  // Bekleyen silme talebi (operate talep etti, manage onaylar/reddeder)
+  const { data: pendingDeletionRequest } = usePendingProductDeletionRequest(
+    productId,
+    isOpen && mode === 'view' && !isBulkOperation
+  )
+  const approveDeletionMutation = useApproveProductDeletionRequest()
+  const rejectDeletionMutation = useRejectProductDeletionRequest()
+
+  const handleApproveDeletion = () => {
+    if (!pendingDeletionRequest) return
+    if (!window.confirm('Bu ürünü silmeyi onaylıyor musunuz? Ürün listelerden kaldırılır.')) return
+    approveDeletionMutation.mutate(
+      { requestId: pendingDeletionRequest.id },
+      {
+        onSuccess: () => {
+          alert('✅ Silme talebi onaylandı. Ürün artık listelerde görünmeyecek.')
+          onClose()
+        },
+        onError: (error) => {
+          const message = error instanceof Error ? error.message : 'Talep onaylanamadı'
+          alert(`❌ Hata: ${message}`)
+        },
+      }
+    )
+  }
+
+  const handleRejectDeletion = () => {
+    if (!pendingDeletionRequest) return
+    if (!window.confirm('Bu silme talebini reddetmek istediğinize eminsiniz?')) return
+    rejectDeletionMutation.mutate(
+      { requestId: pendingDeletionRequest.id },
+      {
+        onSuccess: () => alert('Silme talebi reddedildi.'),
+        onError: (error) =>
+          alert(`❌ Hata: ${error instanceof Error ? error.message : 'Talep reddedilemedi'}`),
+      }
+    )
+  }
 
   // Stok verileri
   const { data: stockData, isFetching: stockFetching } = useQuery({
@@ -299,6 +349,57 @@ export function ProductModal({
               </div>
             </DialogHeader>
 
+            {/* Silme Talebi Banner */}
+            {pendingDeletionRequest && !showForm && (
+              <div className="px-8 py-4 bg-red-50 border-b border-red-100 flex-shrink-0">
+                <div className="flex items-start justify-between gap-4 flex-wrap">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-full bg-red-100 flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <Trash2 className="w-4 h-4 text-red-600" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-red-800">
+                        {canReviewProductDeletion
+                          ? 'Bu ürün için silme talebi var'
+                          : 'Silme talebiniz onay bekliyor'}
+                      </p>
+                      <p className="text-sm text-red-700 mt-0.5">{pendingDeletionRequest.reason}</p>
+                      {pendingDeletionRequest.requester?.full_name && (
+                        <p className="text-xs text-red-500 mt-1">
+                          Talep eden: {pendingDeletionRequest.requester.full_name}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {canReviewProductDeletion && (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleApproveDeletion}
+                        disabled={approveDeletionMutation.isPending || rejectDeletionMutation.isPending}
+                        className="rounded-full bg-red-600 hover:bg-red-700 text-white gap-1.5"
+                      >
+                        <Check className="w-4 h-4" />
+                        Onayla
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleRejectDeletion}
+                        disabled={approveDeletionMutation.isPending || rejectDeletionMutation.isPending}
+                        className="rounded-full gap-1.5"
+                      >
+                        <Ban className="w-4 h-4" />
+                        Reddet
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Tabs */}
             <Tabs
               value={visibleTab}
@@ -415,7 +516,7 @@ export function ProductModal({
                       defaultWarehouseId={defaultWarehouseId}
                       allowedOperations={
                         depotOperate
-                          ? ['giriş', 'düzeltme', 'zimmet', 'transfer']
+                          ? ['giriş', 'düzeltme', 'zimmet', 'transfer', 'sil']
                           : inboundOnly
                             ? ['giriş', 'zimmet']
                             : undefined

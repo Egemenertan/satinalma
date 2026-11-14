@@ -710,11 +710,12 @@ function chunkIds(ids: string[], size = PRODUCT_IN_CHUNK) {
   return chunks
 }
 
-function applyProductCatalogFilters<T extends { eq: Function; gte: Function; lte: Function }>(
-  query: T,
-  filters?: ProductFilters
-): T {
+function applyProductCatalogFilters<
+  T extends { eq: Function; gte: Function; lte: Function; is: Function }
+>(query: T, filters?: ProductFilters): T {
   let next = query
+  // Silme talebi onaylanmış ürünler (soft delete) hiçbir listede/raporda gözükmez.
+  next = next.is('deleted_at', null)
   if (filters?.brandId) next = next.eq('brand_id', filters.brandId)
   if (filters?.categoryId) next = next.eq('category_id', filters.categoryId)
   if (filters?.productType) next = next.eq('product_type', filters.productType)
@@ -787,6 +788,7 @@ async function fetchWarehouseScopeProductPage(
     .from('products')
     .select(PRODUCT_LIST_SELECT)
     .in('id', pageIds)
+    .is('deleted_at', null)
   if (productsError) {
     console.error('Ürün sayfası okunamadı:', productsError)
     throw productsError
@@ -861,6 +863,7 @@ async function fetchProductsPageByIds(
     .from('products')
     .select(PRODUCT_LIST_SELECT)
     .in('id', pageIds)
+    .is('deleted_at', null)
   if (error) {
     console.error('Ürün sayfası okunamadı:', error)
     throw error
@@ -971,6 +974,7 @@ async function fetchProductsByTextSearch(
   let query = supabase
     .from('products')
     .select(select, { count: 'exact' })
+    .is('deleted_at', null)
     .or(orParts)
     .order('created_at', { ascending: false })
 
@@ -1351,6 +1355,156 @@ export async function deleteProduct(id: string, hardDelete = false): Promise<voi
   }
 }
 
+// ============================================================
+// Ürün silme talebi (operate talep eder → manage onaylar/reddeder)
+// ============================================================
+
+export type ProductDeletionRequestStatus = 'pending' | 'approved' | 'rejected'
+
+export interface ProductDeletionRequest {
+  id: string
+  product_id: string
+  warehouse_id: string | null
+  requested_by: string
+  reason: string
+  status: ProductDeletionRequestStatus
+  resolved_by: string | null
+  resolved_at: string | null
+  resolution_note: string | null
+  created_at: string
+  requester?: { full_name: string | null; email: string | null } | null
+}
+
+/**
+ * Operate yetkili kullanıcı bir ürün için silme talebi oluşturur.
+ * Manage yetkili kullanıcılara otomatik bildirim gider (DB trigger'ları gibi RPC içinde).
+ */
+export async function requestProductDeletion(
+  productId: string,
+  warehouseId: string | null,
+  reason: string
+): Promise<ProductDeletionRequest> {
+  const supabase = createClient()
+  const { data, error } = await supabase.rpc('request_product_deletion', {
+    p_product_id: productId,
+    p_warehouse_id: warehouseId,
+    p_reason: reason,
+  })
+  if (error) {
+    console.error('Ürün silme talebi oluşturulamadı:', error)
+    throw error
+  }
+  return data as unknown as ProductDeletionRequest
+}
+
+/** Bir ürün için bekleyen (pending) silme talebini getirir, yoksa null döner. */
+export async function fetchPendingProductDeletionRequest(
+  productId: string
+): Promise<ProductDeletionRequest | null> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from('product_deletion_requests')
+    .select('*, requester:profiles!product_deletion_requests_requested_by_fkey(full_name, email)')
+    .eq('product_id', productId)
+    .eq('status', 'pending')
+    .maybeSingle()
+  if (error) {
+    console.error('Silme talebi okunamadı:', error)
+    throw error
+  }
+  return (data as unknown as ProductDeletionRequest) || null
+}
+
+/** Verilen ürün id'lerinden hangilerinin bekleyen silme talebi olduğunu döner. */
+export async function fetchPendingProductDeletionProductIds(
+  productIds: string[]
+): Promise<Set<string>> {
+  const uniqueIds = [...new Set(productIds.filter(Boolean))]
+  if (uniqueIds.length === 0) return new Set()
+
+  const supabase = createClient()
+  const result = new Set<string>()
+  for (const chunk of chunkIds(uniqueIds)) {
+    const { data, error } = await supabase
+      .from('product_deletion_requests')
+      .select('product_id')
+      .eq('status', 'pending')
+      .in('product_id', chunk)
+    if (error) {
+      console.error('Bekleyen silme talepleri okunamadı:', error)
+      throw error
+    }
+    for (const row of data || []) result.add((row as { product_id: string }).product_id)
+  }
+  return result
+}
+
+export interface ProductDeletionRequestWithProduct extends ProductDeletionRequest {
+  product?: { id: string; name: string; images: string[] | null } | null
+}
+
+/**
+ * Manage yetkili kullanıcı için tüm bekleyen silme taleplerini (ürün bilgisiyle) getirir.
+ * `allowedWarehouseIds` null ise (manage-all) tüm talepler döner; aksi halde yalnızca
+ * depo bağımsız (warehouse_id null) veya kullanıcının gerçekten yönettiği depolara ait
+ * talepler döner — onay/red RPC'lerindeki yetki kontrolüyle aynı mantık.
+ */
+export async function fetchAllPendingProductDeletionRequests(
+  allowedWarehouseIds: string[] | null
+): Promise<ProductDeletionRequestWithProduct[]> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from('product_deletion_requests')
+    .select(
+      '*, requester:profiles!product_deletion_requests_requested_by_fkey(full_name, email), product:products(id, name, images)'
+    )
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    console.error('Bekleyen silme talepleri (toplu) okunamadı:', error)
+    throw error
+  }
+
+  const rows = (data as unknown as ProductDeletionRequestWithProduct[]) || []
+  if (allowedWarehouseIds === null) return rows
+
+  const allowed = new Set(allowedWarehouseIds)
+  return rows.filter((row) => row.warehouse_id === null || allowed.has(row.warehouse_id))
+}
+
+/** Manage yetkili kullanıcı talebi onaylar: ürün soft-delete olur (deleted_at), DB'den silinmez. */
+export async function approveProductDeletionRequest(
+  requestId: string,
+  note?: string
+): Promise<void> {
+  const supabase = createClient()
+  const { error } = await supabase.rpc('approve_product_deletion_request', {
+    p_request_id: requestId,
+    p_note: note || null,
+  })
+  if (error) {
+    console.error('Silme talebi onaylanamadı:', error)
+    throw error
+  }
+}
+
+/** Manage yetkili kullanıcı talebi reddeder; ürün etkilenmez. */
+export async function rejectProductDeletionRequest(
+  requestId: string,
+  note?: string
+): Promise<void> {
+  const supabase = createClient()
+  const { error } = await supabase.rpc('reject_product_deletion_request', {
+    p_request_id: requestId,
+    p_note: note || null,
+  })
+  if (error) {
+    console.error('Silme talebi reddedilemedi:', error)
+    throw error
+  }
+}
+
 function asImageUrlList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -1512,6 +1666,7 @@ export async function fetchProductStats(siteId?: string) {
     .from('products')
     .select('*', { count: 'exact', head: true })
     .eq('is_active', true)
+    .is('deleted_at', null)
   
   if (productIds) {
     productCountQuery = productCountQuery.in('id', productIds)
@@ -1539,6 +1694,7 @@ export async function fetchProductStats(siteId?: string) {
     .from('products')
     .select('id, unit_price, warehouse_stock(quantity, warehouse_id)')
     .eq('is_active', true)
+    .is('deleted_at', null)
   
   if (productIds) {
     productsQuery = productsQuery.in('id', productIds)
@@ -1570,6 +1726,7 @@ export async function fetchProductStats(siteId?: string) {
     .from('products')
     .select('id, name, warehouse_stock(quantity, warehouse_id)')
     .eq('is_active', true)
+    .is('deleted_at', null)
   
   if (productIds) {
     topProductsQuery = topProductsQuery.in('id', productIds)
@@ -1709,6 +1866,7 @@ export async function fetchProductsInsightsBundle(siteId?: string): Promise<Prod
     .from('products')
     .select('created_at')
     .eq('is_active', true)
+    .is('deleted_at', null)
     .gte('created_at', `${windowStart}T00:00:00`)
   if (productIds) pq = pq.in('id', productIds)
   const { data: recentCreations } = await pq
