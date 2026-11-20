@@ -176,8 +176,11 @@ export default function ContractDetailPage({ params: paramsPromise }: { params: 
     }
   }
 
-  const coverageStart = history?.firstDate || contract.start_date
-  const coverageEnd = history?.lastDate || contract.end_date
+  // Sözleşmenin kendi başlangıç/bitiş tarihleri gösterilir (Düzenle'den girilen değerler).
+  // Tedarikçinin bu şantiyedeki tüm zamanlı sipariş/fatura geçmişi farklıysa,
+  // bu aşağıdaki "Fatura geçmişi … — Tarihleri sözleşmeye yaz" uyarısında ayrıca gösterilir.
+  const coverageStart = contract.start_date
+  const coverageEnd = contract.end_date
   const datesDiffer =
     Boolean(history?.firstDate || history?.lastDate) &&
     ((history?.firstDate || '') !== (contract.start_date || '') ||

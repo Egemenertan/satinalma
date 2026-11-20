@@ -157,7 +157,10 @@ export const canAccessPage = (userRole: UserRole, page: string): boolean => {
       page.startsWith('/dashboard/quote-comparison/') ||
       page === 'contracts' ||
       page === '/dashboard/contracts' ||
-      page.startsWith('/dashboard/contracts/')
+      page.startsWith('/dashboard/contracts/') ||
+      page === 'invoice-processing' ||
+      page === '/dashboard/invoice-processing' ||
+      page.startsWith('/dashboard/invoice-processing/')
   }
 
   // Site personeli sadece requests ve inventory sayfasına erişebilir
@@ -227,7 +230,7 @@ export const getAccessibleMenuItems = (userRole: UserRole) => {
   }
 
   if (userRole === 'purchasing_officer') {
-    return ['dashboard', 'requests', 'products', 'orders', 'suppliers', 'contracts', 'quote-comparison']
+    return ['dashboard', 'requests', 'products', 'orders', 'suppliers', 'contracts', 'quote-comparison', 'invoice-processing']
   }
 
   if (userRole === 'site_personnel') {
@@ -257,9 +260,9 @@ export const getAccessibleMenuItems = (userRole: UserRole) => {
 
   // Admin tüm menülere erişebilir (admin menüsü dahil)
   if (userRole === 'admin') {
-    return ['dashboard', 'requests', 'offers', 'suppliers', 'contracts', 'quote-comparison', 'sites', 'orders', 'products', 'brands', 'reports', 'admin', 'settings']
+    return ['dashboard', 'requests', 'offers', 'suppliers', 'contracts', 'quote-comparison', 'invoice-processing', 'sites', 'orders', 'products', 'brands', 'reports', 'admin', 'settings']
   }
 
   // Manager tüm menülere erişebilir (admin menüsü ve raporlar hariç)
-  return ['dashboard', 'requests', 'offers', 'suppliers', 'contracts', 'quote-comparison', 'sites', 'orders', 'products', 'brands', 'settings']
+  return ['dashboard', 'requests', 'offers', 'suppliers', 'contracts', 'quote-comparison', 'invoice-processing', 'sites', 'orders', 'products', 'brands', 'settings']
 }

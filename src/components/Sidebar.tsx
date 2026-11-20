@@ -30,7 +30,8 @@ import {
   Tag,
   UserCog,
   Plus,
-  BarChart3
+  BarChart3,
+  Receipt
 } from 'lucide-react'
 
 const fetchPendingRequestsCount = async (role: string) => {
@@ -104,6 +105,12 @@ const getNavigation = (pendingCount: number, userRole: string, extraMenuIds: str
       title: 'DLX AI',
       href: '/dashboard/quote-comparison',
       logoSrc: '/dlxai.png'
+    },
+    {
+      id: 'invoice-processing',
+      title: 'Fatura İşleme',
+      href: '/dashboard/invoice-processing',
+      icon: Receipt
     },
     {
       id: 'orders',
@@ -327,34 +334,33 @@ export default function Sidebar({
       )
     }
 
-    // Mobile için kare buton tasarımı
     if (isMobileOpen) {
       return (
-        <Link href={item.href || '#'}>
+        <Link href={item.href || '#'} className="block border-b border-gray-200 last:border-b-0">
           <Button
             variant="ghost"
             className={cn(
-              "aspect-square w-full transition-all duration-200 flex flex-col items-center justify-center gap-2 relative p-2",
-              logoActiveClasses,
-              item.logoSrc ? "rounded-none overflow-visible border-0" : "rounded-sm border",
-              !item.logoSrc && (active ? "border-neutral-950" : "border-gray-200 hover:border-neutral-950")
+              "h-12 w-full justify-start gap-3 rounded-none px-1 shadow-none",
+              item.logoSrc
+                ? "!bg-transparent hover:!bg-gray-50 focus-visible:!bg-transparent active:!bg-transparent"
+                : active
+                  ? "bg-neutral-950 text-white hover:bg-neutral-950"
+                  : "text-gray-800 hover:bg-gray-50"
             )}
             onClick={() => {
               setIsMobileOpen(false)
             }}
           >
             {item.logoSrc ? (
-              renderLogo({ mobile: true })
+              renderLogo({ collapsed: false })
             ) : (
-              <>
-                {Icon && <Icon className="h-7 w-7" />}
-                <span className="text-xs font-medium text-center leading-tight">{item.title}</span>
-              </>
+              Icon && <Icon className="h-5 w-5 shrink-0" />
             )}
+            <span className="flex-1 text-left text-sm font-medium">{item.title}</span>
             {item.badge && (
-              <Badge 
-                variant="secondary" 
-                className="absolute top-2 right-2 h-5 w-5 p-0 flex items-center justify-center text-[10px] bg-neutral-950 text-white hover:bg-neutral-900 border-0 rounded-full"
+              <Badge
+                variant="secondary"
+                className="h-5 min-w-5 shrink-0 px-1.5 text-[10px] bg-neutral-950 text-white hover:bg-neutral-900 border-0 rounded-full"
               >
                 {item.badge}
               </Badge>
@@ -482,7 +488,7 @@ export default function Sidebar({
         </div>
 
         {/* Quick Create */}
-        <div className={cn("py-4", isCollapsed && !isMobileOpen ? "px-2" : isMobileOpen ? "px-6" : "px-4")}>
+        <div className={cn("py-3", isCollapsed && !isMobileOpen ? "px-2" : "px-4")}>
           {isCollapsed && !isMobileOpen ? (
             <div className="space-y-2 flex flex-col items-center">
               {/* Hızlı Talep - Icon Only */}
@@ -508,30 +514,32 @@ export default function Sidebar({
               </div>
             </div>
           ) : (
-            <div className={cn("space-y-3", isMobileOpen && "grid grid-cols-2 gap-3")}>
-              <Button 
-                onClick={() => {
-                  router.push('/dashboard/requests/create')
-                  if (isMobileOpen) {
-                    setIsMobileOpen(false)
-                  }
-                }}
-                className={cn(
-                  "bg-white hover:bg-neutral-950 text-neutral-950 hover:text-white border-2 border-neutral-950 font-medium rounded-sm transition-all duration-200",
-                  isMobileOpen ? "aspect-square w-full h-auto flex-col gap-2 p-3" : "w-full h-9 text-sm"
-                )}
-              >
-                <Plus className={cn(isMobileOpen ? "h-6 w-6" : "h-4 w-4 mr-2")} />
-                <span className={cn(isMobileOpen ? "text-xs" : "text-sm")}>Hızlı Talep</span>
-              </Button>
-            </div>
+            <Button
+              onClick={() => {
+                router.push('/dashboard/requests/create')
+                if (isMobileOpen) {
+                  setIsMobileOpen(false)
+                }
+              }}
+              className={cn(
+                "w-full bg-white font-medium text-neutral-950 border border-neutral-950 transition-all duration-200 hover:bg-neutral-950 hover:text-white",
+                isMobileOpen ? "h-12 justify-start gap-3 rounded-none px-4" : "h-9 rounded-sm text-sm"
+              )}
+            >
+              <Plus className="h-4 w-4" />
+              <span className="text-sm">Hızlı Talep</span>
+            </Button>
           )}
         </div>
 
         {/* Navigation */}
         <nav className={cn(
-          "flex-1 py-4",
-          isCollapsed && !isMobileOpen ? "px-2 space-y-1 overflow-visible" : isMobileOpen ? "px-6 grid grid-cols-2 gap-3 content-start overflow-y-auto" : "px-4 space-y-1 overflow-y-auto"
+          "flex-1",
+          isCollapsed && !isMobileOpen
+            ? "space-y-1 overflow-visible px-2 py-4"
+            : isMobileOpen
+              ? "flex flex-col overflow-y-auto border-t border-gray-200 px-4 py-0"
+              : "space-y-1 overflow-y-auto px-4 py-4"
         )}>
           {getNavigation(
             pendingCount || 0,
@@ -554,7 +562,7 @@ export default function Sidebar({
         {/* User Profile */}
         <div className={cn(
           "py-5 border-t border-gray-100",
-          isCollapsed && !isMobileOpen ? "px-2" : isMobileOpen ? "px-6" : "px-4"
+          isCollapsed && !isMobileOpen ? "px-2" : "px-4"
         )}>
           {isCollapsed && !isMobileOpen ? (
             // Desktop collapsed - Sadece logout butonu
@@ -600,7 +608,7 @@ export default function Sidebar({
               </div>
               <Button
                 variant="ghost"
-                className="w-full h-12 text-neutral-950 hover:text-white hover:bg-neutral-950 rounded-sm font-medium transition-all duration-200"
+                className="h-12 w-full justify-start gap-3 rounded-none border border-gray-200 px-4 font-medium text-neutral-950 transition-all duration-200 hover:bg-neutral-950 hover:text-white"
                 onClick={handleLogout}
               >
                 <LogOut className="h-5 w-5 mr-2" />
