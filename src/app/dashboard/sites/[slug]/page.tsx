@@ -1177,8 +1177,9 @@ export default function SiteDetailPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" className="border-elegant-gray-300 bg-white dark:bg-elegant-gray-900" asChild>
-            <Link href={`/dashboard/requests?site=${siteMeta.id}`}>
-              Bu şantiyenin talepleri
+            <Link href={`/dashboard/orders?site=${encodeURIComponent(siteMeta.name)}`}>
+              <Package className="mr-2 h-4 w-4" />
+              Bu şantiyenin siparişleri
               <ArrowRight className="ml-2 h-4 w-4" />
             </Link>
           </Button>
@@ -1400,7 +1401,7 @@ export default function SiteDetailPage() {
               </p>
                   </div>
             <Button variant="outline" size="sm" className="shrink-0 border-elegant-gray-300 bg-white dark:bg-elegant-gray-900" asChild>
-              <Link href="/dashboard/orders">
+              <Link href={`/dashboard/orders?site=${encodeURIComponent(siteMeta.name)}`}>
                 Siparişler sayfası
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Link>

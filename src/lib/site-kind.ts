@@ -9,11 +9,11 @@ export type OrgUnitKind = 'site' | 'company' | 'management'
 /**
  * "Site Yönetimi" sekmesine özel olarak atanan lokasyonlar.
  * İsme göre eşleştirme yerine id ile sabitlenir; böylece benzer isimli
- * kayıtlar (ör. "La Isla Maintenance") yanlışlıkla bu sekmeye düşmez.
+ * kayıtlar (ör. "La Isla" şantiyesi) yanlışlıkla bu sekmeye düşmez.
  */
 export const SITE_MANAGEMENT_SITE_IDS = [
   '9cf48170-f37f-4fc2-91d8-fe65e5f5b921', // Courtyard Resort
-  'e8e66dc0-108a-463e-b461-b6d5b08d3beb', // La Isla (Yönetim)
+  'f5b6b6f4-57b9-45a1-910f-beb9f57e45c7', // La Isla Maintenance
 ] as const
 
 const SITE_MANAGEMENT_SITE_ID_SET = new Set<string>(SITE_MANAGEMENT_SITE_IDS)

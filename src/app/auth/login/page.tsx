@@ -11,12 +11,31 @@ import { createClient } from '@/lib/supabase/client'
 import { Loading, InlineLoading } from '@/components/ui/loading'
 import { ensureProfile, getRedirectPath, getErrorMessage, translateAuthError } from '@/lib/auth'
 import { isInIframe } from '@/lib/teams'
+import { isAuthExpiredError } from '@/lib/auth/session'
 
 const CALLBACK_PATH = '/auth/callback'
 const HANDOFF_QUERY_KEY = 'handoff_id'
 
 const HANDOFF_POLL_INTERVAL_MS = 1000
 const HANDOFF_POLL_TIMEOUT_MS = 4 * 60 * 1000
+/** Açılıştaki "mevcut oturum var mı" kontrolü en fazla bu kadar sürer. */
+const SESSION_CHECK_TIMEOUT_MS = 8000
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('session-check-timeout')), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
 
 interface HandoffTokens {
   access_token: string
@@ -285,16 +304,34 @@ export default function LoginPage() {
       const embedded = isInIframe()
       const handoffId = params.get(HANDOFF_QUERY_KEY)
 
-      // Mevcut session varsa direkt yönlendir
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session?.user) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('role')
-          .eq('id', session.user.id)
-          .maybeSingle()
-        window.location.href = getRedirectPath(profile?.role)
-        return
+      // Mevcut session varsa direkt yönlendir. Kontrol takılır veya hata
+      // verirse giriş formunu göster; yükleme ekranında bekletme.
+      try {
+        const redirectTo = await withTimeout(
+          (async () => {
+            const { data: { session } } = await supabase.auth.getSession()
+            if (!session?.user) return null
+            const { data: profile, error: profileError } = await supabase
+              .from('profiles')
+              .select('role')
+              .eq('id', session.user.id)
+              .maybeSingle()
+            // Token sunucuda geçersizse dashboard'a gönderip geri
+            // dönmek yerine yereldeki oturumu temizle, formu göster.
+            if (profileError && isAuthExpiredError(profileError)) {
+              await supabase.auth.signOut({ scope: 'local' })
+              return null
+            }
+            return getRedirectPath(profile?.role)
+          })(),
+          SESSION_CHECK_TIMEOUT_MS
+        )
+        if (redirectTo && !cancelled) {
+          window.location.href = redirectTo
+          return
+        }
+      } catch (err) {
+        console.warn('[login] Oturum kontrolü tamamlanamadı:', err)
       }
 
       if (cancelled) return
@@ -322,7 +359,10 @@ export default function LoginPage() {
       }
     }
 
-    init()
+    init().catch((err) => {
+      console.warn('[login] Başlatma hatası:', err)
+      if (!cancelled) setChecking(false)
+    })
 
     return () => {
       cancelled = true

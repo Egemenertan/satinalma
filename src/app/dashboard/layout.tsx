@@ -16,6 +16,45 @@ import {
 import { getRedirectPath } from '@/lib/auth'
 import { useCurrentProfile } from '@/lib/auth/current-profile'
 import { isAuthExpiredError } from '@/lib/auth/session'
+import { clearLocalSessionAndRedirect, signOutAndRedirect } from '@/lib/auth/sign-out'
+
+/** Yükleme ekranı bundan uzun sürerse yeniden dene / çıkış ekranı gösterilir. */
+const LOADING_WATCHDOG_MS = 25_000
+
+function LoadingProblem({
+  title,
+  description,
+  onRetry,
+}: {
+  title: string
+  description: string
+  onRetry: () => void
+}) {
+  const [signingOut, setSigningOut] = useState(false)
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
+      <div className="text-center max-w-md">
+        <h2 className="text-2xl font-semibold text-gray-900 mb-2">{title}</h2>
+        <p className="text-gray-600 mb-6">{description}</p>
+        <div className="flex flex-col sm:flex-row gap-3 justify-center">
+          <Button onClick={onRetry} className="bg-black hover:bg-gray-800">
+            Yeniden dene
+          </Button>
+          <Button
+            variant="outline"
+            disabled={signingOut}
+            onClick={() => {
+              setSigningOut(true)
+              void signOutAndRedirect()
+            }}
+          >
+            {signingOut ? 'Çıkış yapılıyor...' : 'Çıkış yap'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
@@ -28,14 +67,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const pathname = usePathname()
   const router = useRouter()
-  const { data: profile, error: profileError, isLoading: profileLoading } = useCurrentProfile()
+  const {
+    data: profile,
+    error: profileError,
+    isLoading: profileLoading,
+    mutate: reloadProfile,
+  } = useCurrentProfile()
+  const [loadingStuck, setLoadingStuck] = useState(false)
   const userRole = profile?.role ?? null
 
   const isProductsPage =
     pathname === '/dashboard/products' || pathname.startsWith('/dashboard/products/')
   const needsWarehouseScope = userRole === 'site_manager' && isProductsPage
 
-  const { data: warehouseScope } = useSWR(
+  const { data: warehouseScope, error: warehouseScopeError } = useSWR(
     needsWarehouseScope ? WAREHOUSE_ACCESS_SWR_KEY : null,
     fetchMyWarehouseAccessScope,
     {
@@ -51,7 +96,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       const expired = isAuthExpiredError(profileError)
       if ((!profileError || expired) && !redirectedRef.current) {
         redirectedRef.current = true
-        window.location.href = '/auth/login'
+        // Geçersiz oturum çerezde kalırsa login sayfası bizi geri yollar:
+        // önce yereldeki oturumu temizle.
+        void clearLocalSessionAndRedirect('/auth/login')
       }
     }
   }, [profile, profileLoading, profileError])
@@ -60,10 +107,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     if (profileLoading) return
 
     if (!userRole) {
-      if (profileError) {
-        setAccessCheck('allow')
-        return
-      }
+      // Profil yüklenemediyse aşağıdaki hata ekranı gösterilir.
       setAccessCheck('loading')
       return
     }
@@ -77,7 +121,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
     if (userRole === 'site_manager' && isProductsPage) {
       if (!warehouseScope) {
-        setAccessCheck('loading')
+        setAccessCheck(warehouseScopeError ? 'deny' : 'loading')
         return
       }
       setAccessCheck(warehouseScope.manageWarehouseIds.length > 0 ? 'allow' : 'deny')
@@ -92,7 +136,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
 
     setAccessCheck('deny')
-  }, [pathname, userRole, profileLoading, profileError, isProductsPage, warehouseScope, router])
+  }, [pathname, userRole, profileLoading, isProductsPage, warehouseScope, warehouseScopeError, router])
 
   useEffect(() => {
     if (accessCheck !== 'deny' || !userRole) return
@@ -137,7 +181,41 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     setIsMobileMenuOpen(open)
   }
 
-  if (profileLoading || accessCheck === 'loading' || (!profile && !profileError)) {
+  const profileFailed = !profile && !!profileError && !isAuthExpiredError(profileError)
+  const showLoading =
+    !profileFailed && (profileLoading || accessCheck === 'loading' || !profile)
+
+  // Bekçi: hangi sebeple olursa olsun yükleme ekranı sonsuza kadar kalmasın.
+  useEffect(() => {
+    if (!showLoading) return
+    const timer = window.setTimeout(() => setLoadingStuck(true), LOADING_WATCHDOG_MS)
+    return () => {
+      window.clearTimeout(timer)
+      setLoadingStuck(false)
+    }
+  }, [showLoading])
+
+  if (profileFailed) {
+    return (
+      <LoadingProblem
+        title="Oturum bilgileri yüklenemedi"
+        description="Bağlantı kurulurken bir sorun oluştu. Yeniden deneyebilir veya çıkış yapıp tekrar giriş yapabilirsiniz."
+        onRetry={() => void reloadProfile()}
+      />
+    )
+  }
+
+  if (showLoading && loadingStuck) {
+    return (
+      <LoadingProblem
+        title="Yükleme beklenenden uzun sürdü"
+        description="Sayfayı yenilemeyi deneyin. Sorun devam ederse çıkış yapıp tekrar giriş yapın."
+        onRetry={() => window.location.reload()}
+      />
+    )
+  }
+
+  if (showLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <Loading size="lg" text="Yükleniyor..." />

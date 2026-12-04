@@ -1,6 +1,7 @@
 import { createBrowserClient } from '@supabase/ssr'
 import { Database } from '../supabase'
 import { createAuthCookieStorage, createBrowserCookieStore } from './auth-cookie-storage'
+import { createTimeoutFetch, resilientAuthLock } from './auth-lock'
 
 type BrowserClient = ReturnType<typeof createBrowserClient<Database>>
 
@@ -39,10 +40,16 @@ export function createClient() {
   browserClient = createBrowserClient<Database>(supabaseUrl, supabaseAnonKey, {
     cookies: browserCookies,
     cookieOptions,
+    global: {
+      fetch: createTimeoutFetch(),
+    },
     auth: {
       flowType: 'pkce',
       detectSessionInUrl: false,
       storage: createAuthCookieStorage(browserCookies, cookieOptions, false),
+      // Varsayılan navigator.locks kilidi süresiz bekler; takılı bir sekme
+      // tüm yeni sekmeleri yükleme ekranında bırakıyordu.
+      lock: resilientAuthLock,
     },
   })
 

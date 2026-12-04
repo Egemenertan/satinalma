@@ -11,7 +11,7 @@
  * - Full type safety
  */
 
-import React, { useState, useEffect } from 'react'
+import React, { Suspense, useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQueryClient } from '@tanstack/react-query'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -56,7 +56,7 @@ function invoicePhotoGroupKey(invoice: {
   return JSON.stringify([...photos].sort())
 }
 
-export default function OrdersPage() {
+function OrdersPage() {
   const router = useRouter()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
@@ -2142,6 +2142,20 @@ export default function OrdersPage() {
         onConfirm={handleConfirmPDFInvoiceSelection}
       />
     </div>
+  )
+}
+
+export default function OrdersPageEntry() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-16">
+          <Loading size="lg" text="Siparişler yükleniyor..." />
+        </div>
+      }
+    >
+      <OrdersPage />
+    </Suspense>
   )
 }
 

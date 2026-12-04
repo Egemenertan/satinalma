@@ -153,6 +153,21 @@ export default function AuthCallback() {
     process()
   }, [supabase])
 
+  // Bekçi: takas / profil isteği cevapsız kalırsa yükleme ekranında kalma.
+  useEffect(() => {
+    if (status !== 'loading') return
+    const timer = window.setTimeout(() => {
+      const handoffId = new URLSearchParams(window.location.search).get(HANDOFF_QUERY_KEY)
+      if (handoffId) {
+        setStatus('error')
+        setMessage('Giriş zaman aşımına uğradı. Lütfen tekrar deneyin.')
+        return
+      }
+      window.location.href = `/auth/login?error=${encodeURIComponent('callback_failed')}`
+    }, 30_000)
+    return () => window.clearTimeout(timer)
+  }, [status])
+
   return (
     <div className="min-h-screen bg-white flex items-center justify-center">
       <div className="text-center max-w-md px-4">

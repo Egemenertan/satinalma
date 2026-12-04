@@ -6,7 +6,7 @@
  * yenilemeyi düşürür — bu yüzden refresh tek sırada yürür.
  */
 
-import type { Session, SupabaseClient } from '@supabase/supabase-js'
+import { isAuthRetryableFetchError, type Session, type SupabaseClient } from '@supabase/supabase-js'
 
 type Supabase = SupabaseClient<any, any, any>
 
@@ -40,6 +40,10 @@ async function refreshSessionOnce(supabase: Supabase, fallback: Session | null):
     const { data, error } = await supabase.auth.refreshSession()
     if (!error && data.session) return data.session
     if (fallback && secondsUntilExpiry(fallback) > 0) return fallback
+    // Ağ hatası / zaman aşımı / 5xx: oturum geçersiz değil, sadece şu an
+    // yenilenemedi. null dönersek kullanıcı girişe atılır ve çıkış yapılır;
+    // bunun yerine hata fırlat ki ekran "yeniden dene" göstersin.
+    if (error && isAuthRetryableFetchError(error)) throw error
     return null
   })().finally(() => {
     refreshInFlight = null

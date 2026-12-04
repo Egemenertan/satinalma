@@ -5,9 +5,35 @@ import { createClient } from '@/lib/supabase/client'
 import type { UserRole } from '@/lib/types'
 import { DEFAULT_ROLE } from './domain'
 import { ensureProfile } from './profile'
-import { getSessionUser, isAuthExpiredError } from './session'
+import { ensureFreshSession, getSessionUser, isAuthExpiredError } from './session'
 
 export const CURRENT_PROFILE_KEY = 'current_profile'
+
+/** Profil yüklemesi bundan uzun sürerse hata ekranı gösterilir. */
+export const PROFILE_LOAD_TIMEOUT_MS = 20_000
+
+export class ProfileLoadTimeoutError extends Error {
+  constructor() {
+    super('Oturum bilgileri zamanında yüklenemedi')
+    this.name = 'ProfileLoadTimeoutError'
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new ProfileLoadTimeoutError()), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
 
 export type CurrentProfile = {
   userId: string
@@ -25,16 +51,27 @@ function displayNameFrom(profileName: string | null | undefined, email: string):
   return fromEmail.charAt(0).toUpperCase() + fromEmail.slice(1)
 }
 
-export async function fetchCurrentProfile(): Promise<CurrentProfile | null> {
+async function loadCurrentProfile(): Promise<CurrentProfile | null> {
   const supabase = createClient()
   const user = await getSessionUser(supabase)
   if (!user) return null
 
-  const { data: profile, error } = await supabase
-    .from('profiles')
-    .select('full_name, email, role, site_id, department')
-    .eq('id', user.id)
-    .maybeSingle()
+  const readProfile = () =>
+    supabase
+      .from('profiles')
+      .select('full_name, email, role, site_id, department')
+      .eq('id', user.id)
+      .maybeSingle()
+
+  let { data: profile, error } = await readProfile()
+
+  // İstemci saati geride kalınca token tarayıcıda geçerli, sunucuda süresi
+  // dolmuş görünebilir. Bir kez zorla yenileyip tekrar dene.
+  if (error && isAuthExpiredError(error)) {
+    const refreshed = await ensureFreshSession(supabase, { force: true })
+    if (!refreshed?.user) return null
+    ;({ data: profile, error } = await readProfile())
+  }
 
   if (error) {
     if (isAuthExpiredError(error)) return null
@@ -61,6 +98,16 @@ export async function fetchCurrentProfile(): Promise<CurrentProfile | null> {
     siteId: profile?.site_id ?? null,
     department: profile?.department ?? null,
   }
+}
+
+/**
+ * Giriş yapan kullanıcının profilini getirir.
+ * - null: geçerli oturum yok (girişe gidilmeli)
+ * - throw: geçici hata veya zaman aşımı (yeniden denenebilir)
+ * Hiçbir durumda sonsuza kadar beklemez.
+ */
+export function fetchCurrentProfile(): Promise<CurrentProfile | null> {
+  return withTimeout(loadCurrentProfile(), PROFILE_LOAD_TIMEOUT_MS)
 }
 
 export function useCurrentProfile() {
