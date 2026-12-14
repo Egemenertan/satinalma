@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useEffect, useRef } from 'react'
+import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import useSWR, { mutate } from 'swr'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -42,6 +42,13 @@ import {
 } from '@/lib/request-list-scope'
 import { deliveryCountdown, fetchLateDeliveryRequestIds, isHeadOfficeRequest } from '@/lib/order-delivery'
 import { SlidingSegmentTabs } from '@/components/SlidingSegmentTabs'
+import {
+  clearReturningFromRequestCreate,
+  isReturningFromRequestCreate,
+  readRequestsNavigationState,
+  resetRequestsNavigationState,
+  writeRequestsNavigationState,
+} from '@/lib/request-list-navigation-state'
 
 import { 
   Search, 
@@ -1073,8 +1080,19 @@ export default function PurchaseRequestsTable({
   onLateDeliveryFilterChange
 }: PurchaseRequestsTableProps = {}) {
   const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
   const { showToast } = useToast()
-  const [currentPage, setCurrentPage] = useState(1)
+  // Talep detayına girip "Geri", "İptal", "Taleplere Dön" veya Sidebar ile dönünce
+  // aynı sayfada ve filtrelerde kalınsın diye hem URL (?page=) hem sessionStorage
+  // senkron tutulur. Yeni talep oluşturmadan dönüşte 1. sayfadan başlar.
+  const [currentPage, setCurrentPage] = useState(() => {
+    if (isReturningFromRequestCreate()) return 1
+    const fromUrl = parseInt(searchParams.get('page') || '', 10)
+    if (Number.isFinite(fromUrl) && fromUrl > 0) return fromUrl
+    const saved = readRequestsNavigationState()
+    return saved?.page && saved.page > 0 ? saved.page : 1
+  })
   const [pageSize] = useState(20)
   const [approving, setApproving] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<string>(() => {
@@ -1093,9 +1111,24 @@ export default function PurchaseRequestsTable({
   })
   
   // Yeni filtreleme state'leri
-  const [statusFilter, setStatusFilter] = useState<string>('all')
-  const [locationFilter, setLocationFilter] = useState<string>('all')
-  const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<string>('all') // Teslimat durumu filtresi
+  const [statusFilter, setStatusFilter] = useState<string>(() => {
+    if (isReturningFromRequestCreate()) return 'all'
+    return readRequestsNavigationState()?.statusFilter ?? 'all'
+  })
+  const [locationFilter, setLocationFilter] = useState<string>(() => {
+    if (isReturningFromRequestCreate()) return 'all'
+    return readRequestsNavigationState()?.locationFilter ?? 'all'
+  })
+  const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<string>(() => {
+    if (isReturningFromRequestCreate()) return 'all'
+    return readRequestsNavigationState()?.deliveryStatusFilter ?? 'all'
+  }) // Teslimat durumu filtresi
+  const pendingRestoreScrollYRef = useRef<number | null>(null)
+  if (pendingRestoreScrollYRef.current === null) {
+    pendingRestoreScrollYRef.current = isReturningFromRequestCreate()
+      ? 0
+      : (readRequestsNavigationState()?.scrollY ?? 0)
+  }
   const [unorderedOnlyFilter, setUnorderedOnlyFilter] = useState<boolean>(() => {
     // localStorage'dan filtreyi oku
     if (typeof window !== 'undefined') {
@@ -1178,16 +1211,89 @@ export default function PurchaseRequestsTable({
     }
   }, [activeTab])
 
+  // Yeni talep oluşturma sonrası dönüş bayrağını ilk mount sonrasında temizle
+  useEffect(() => {
+    if (isReturningFromRequestCreate()) {
+      clearReturningFromRequestCreate()
+      resetRequestsNavigationState()
+    }
+  }, [])
+
+  // currentPage değiştiğinde URL'i (?page=...) hafif şekilde güncelle ve diğer query
+  // parametrelerini koru. window.history.replaceState Next.js App Router tarafından
+  // senkronize edilir ve tam router.replace navigasyonuna göre yarış koşullarını önler.
+  const prevSearchParamsRef = useRef(searchParams.toString())
+  const pendingUrlPageRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const rawPage = params.get('page')
+    const parsedPage = rawPage ? parseInt(rawPage, 10) : 1
+    const urlPage = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
+
+    if (urlPage === currentPage) return
+
+    if (currentPage > 1) {
+      params.set('page', String(currentPage))
+    } else {
+      params.delete('page')
+    }
+    const nextQuery = params.toString()
+    const nextUrl = nextQuery ? `${pathname}?${nextQuery}` : pathname
+    pendingUrlPageRef.current = currentPage
+    window.history.replaceState(null, '', nextUrl)
+  }, [currentPage, pathname])
+
+  // Component mount'lu iken URL dışarıdan değişirse (ör. aynı sayfadayken Sidebar'dan
+  // "Talepler" linkine tıklama veya tarayıcı ileri/geri) state'i URL ile eşitle.
+  useEffect(() => {
+    const currentSearch = searchParams.toString()
+    if (currentSearch === prevSearchParamsRef.current) return
+    prevSearchParamsRef.current = currentSearch
+
+    const rawPage = searchParams.get('page')
+    const parsedPage = rawPage ? parseInt(rawPage, 10) : 1
+    const urlPage = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
+
+    if (pendingUrlPageRef.current !== null && urlPage === pendingUrlPageRef.current) {
+      pendingUrlPageRef.current = null
+      return
+    }
+    pendingUrlPageRef.current = null
+
+    if (urlPage !== currentPage) {
+      setCurrentPage(urlPage)
+    }
+  }, [searchParams, currentPage])
+
+  // Önceki prop değerlerini tut: React StrictMode çift effect çalıştırmasında
+  // geri yüklenen sayfa numarası yanlışlıkla 1'e sıfırlanmasın.
+  const prevListViewRef = useRef(propListView)
+  const prevShowUnorderedRef = useRef(showUnorderedOnly)
+  const prevShowOverdueRef = useRef(showOverdueOnly)
+  const prevShowLateDeliveryRef = useRef(showLateDeliveryOnly)
+
+  useEffect(() => {
+    if (prevListViewRef.current === propListView) return
+    prevListViewRef.current = propListView
+    setCurrentPage(1)
+  }, [propListView])
+
   // showUnorderedOnly prop'u değiştiğinde state'i güncelle
   useEffect(() => {
+    if (prevShowUnorderedRef.current === showUnorderedOnly) return
+    prevShowUnorderedRef.current = showUnorderedOnly
     setUnorderedOnlyFilter(showUnorderedOnly)
     if (showUnorderedOnly) {
       setCurrentPage(1) // Filtre aktif olunca ilk sayfaya dön
     }
   }, [showUnorderedOnly])
-  
+
   // showOverdueOnly prop'u değiştiğinde state'i güncelle
   useEffect(() => {
+    if (prevShowOverdueRef.current === showOverdueOnly) return
+    prevShowOverdueRef.current = showOverdueOnly
     setOverdueOnlyFilter(showOverdueOnly)
     if (showOverdueOnly) {
       setCurrentPage(1) // Filtre aktif olunca ilk sayfaya dön
@@ -1195,6 +1301,8 @@ export default function PurchaseRequestsTable({
   }, [showOverdueOnly])
 
   useEffect(() => {
+    if (prevShowLateDeliveryRef.current === showLateDeliveryOnly) return
+    prevShowLateDeliveryRef.current = showLateDeliveryOnly
     setLateDeliveryOnlyFilter(showLateDeliveryOnly)
     if (showLateDeliveryOnly) {
       setCurrentPage(1)
@@ -1258,17 +1366,42 @@ export default function PurchaseRequestsTable({
   }
 
   // Arama state'i
-  const [searchTerm, setSearchTerm] = useState('')
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
-  
+  const [searchTerm, setSearchTerm] = useState(() => {
+    if (isReturningFromRequestCreate()) return ''
+    return readRequestsNavigationState()?.searchTerm ?? ''
+  })
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(() => {
+    if (isReturningFromRequestCreate()) return ''
+    return readRequestsNavigationState()?.searchTerm ?? ''
+  })
+  const prevSearchTermRef = useRef(searchTerm)
+
   // Debounce search term
   useEffect(() => {
+    // Yalnızca arama değeri gerçekten değiştiğinde (StrictMode çift mount hariç)
+    // debounce çalıştırıp sayfayı 1'e döndür.
+    if (prevSearchTermRef.current === searchTerm) {
+      return
+    }
+    prevSearchTermRef.current = searchTerm
     const timer = setTimeout(() => {
       setDebouncedSearchTerm(searchTerm)
       setCurrentPage(1) // Arama değişince ilk sayfaya dön
     }, 500)
     return () => clearTimeout(timer)
   }, [searchTerm])
+
+  // Sayfa, sekme ve filtre durumunu sessionStorage'da sakla
+  useEffect(() => {
+    writeRequestsNavigationState({
+      page: currentPage,
+      listView: propListView,
+      searchTerm: debouncedSearchTerm,
+      statusFilter,
+      locationFilter,
+      deliveryStatusFilter,
+    })
+  }, [currentPage, propListView, debouncedSearchTerm, statusFilter, locationFilter, deliveryStatusFilter])
   
   // Dropdown'ları dışarı tıklandığında kapat
   useEffect(() => {
@@ -1316,7 +1449,29 @@ export default function PurchaseRequestsTable({
 
   const requests = data?.requests || []
   const totalCount = data?.totalCount || 0
-  
+
+  // Geri yüklenen sayfa artık mevcut değilse (ör. veri azaldıysa) son geçerli sayfaya çek
+  useEffect(() => {
+    if (!data) return
+    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize))
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages)
+    }
+  }, [data, totalCount, pageSize, currentPage])
+
+  // Talep detayından geri dönüldüğünde önceki scroll pozisyonunu geri yükle
+  useEffect(() => {
+    if (isLoading || !data) return
+    const targetY = pendingRestoreScrollYRef.current
+    if (!targetY || targetY <= 0) return
+    pendingRestoreScrollYRef.current = 0
+    writeRequestsNavigationState({ scrollY: 0 })
+    const rafId = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY, behavior: 'auto' })
+    })
+    return () => window.cancelAnimationFrame(rafId)
+  }, [isLoading, data])
+
   // Malzeme teslimat durumu hesaplama fonksiyonu
   const calculateMaterialDeliveryStatus = (request: any) => {
     // Talebin tüm siparişlerini kontrol et
@@ -1723,6 +1878,15 @@ export default function PurchaseRequestsTable({
     // Tüm status'lardaki taleplere gidilebilir (draft, cancelled, rejected hariç)
     // Reddedildi talepler de görüntülenebilir (reddedilme nedeni görmek için)
     if (request.status !== 'draft' && request.status !== 'cancelled' && request.status !== 'rejected') {
+      writeRequestsNavigationState({
+        page: currentPage,
+        listView: propListView,
+        searchTerm,
+        statusFilter,
+        locationFilter,
+        deliveryStatusFilter,
+        scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+      })
       router.push(`/dashboard/requests/${request.id}/offers`)
     }
   }

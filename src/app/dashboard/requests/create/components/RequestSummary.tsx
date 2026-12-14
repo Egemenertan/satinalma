@@ -196,7 +196,12 @@ function SummaryItemCard({ item, index, onEdit, onRemove }: SummaryItemCardProps
             <span className="text-white font-bold text-sm">{index + 1}</span>
           </div>
           <div className="flex-1 min-w-0">
-            <h4 className="font-semibold text-gray-900 mb-1">{item.material_name}</h4>
+            <h4 className="font-semibold text-gray-900 mb-1">
+              {item.material_name}
+              {item.alt_name && (
+                <span className="ml-2 font-normal italic text-gray-500 text-sm">({item.alt_name})</span>
+              )}
+            </h4>
             <div className="flex flex-wrap gap-1">
               <Badge variant="secondary" className="bg-gray-200 text-gray-700 text-xs">
                 {item.material_class}

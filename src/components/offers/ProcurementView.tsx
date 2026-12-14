@@ -8,8 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { 
-  Plus, Save, Package, Building2, Calendar, DollarSign, Truck, FileText, Check, AlertCircle, X, 
+import {
+  Plus, Save, Package, Building2, Calendar, DollarSign, Truck, FileText, Check, AlertCircle, X,
   Camera, Upload, ChevronDown, ChevronUp, Phone, Mail, Download, MessageCircle, Share, ChevronLeft, ChevronRight, Trash2, Ban, RotateCcw
 } from 'lucide-react'
 import { OffersPageProps, Offer, CURRENCIES, getCurrencySymbol } from './types'
@@ -19,8 +19,11 @@ import { addOffers, updateSiteExpenses } from '@/lib/actions'
 import AssignSupplierModal from '@/components/AssignSupplierModal'
 import PartialDeliveryModal from '@/components/PartialDeliveryModal'
 import ReturnModal from '@/components/ReturnModal'
+import MaterialPriceHistoryModal from './MaterialPriceHistoryModal'
+import MaterialPriceTrendStrip from './MaterialPriceTrendStrip'
 import { invalidatePurchaseRequestsCache } from '@/lib/cache'
 import { softDeletePurchaseRequest } from '@/lib/softDeletePurchaseRequest'
+import { SENT_TO_PURCHASING_STATUSES } from '@/lib/request-process'
 import { generateMaterialPurchaseRequest, getMaterialPurchaseHTML, type MaterialPurchaseRequest } from '@/lib/pdf-generator'
 import ReturnedMaterialsCard from './ReturnedMaterialsCard'
 import { formatShortDocumentNumber } from '@/app/dashboard/orders/utils'
@@ -120,6 +123,13 @@ export default function ProcurementView({
   }, [materialSuppliers, materialOrders, localOrderTracking])
 
   const canReceiveOrders = userRole === 'santiye_depo_siparis'
+  // Şantiye depo sipariş rolü: teklif/sipariş girebilir ama talebi onaylayıp
+  // satın almaya gönderemez; bu nihai onay purchasing_officer ve diğer rollerde kalır.
+  const canApproveOffers = userRole !== 'santiye_depo_siparis'
+  // Şantiye depo sipariş rolü: talep "satın almaya gönderildi" (veya sonraki bir aşamada)
+  // olmadan malzemelere tedarikçi atayamaz veya sipariş oluşturamaz.
+  const canManageMaterialSuppliers =
+    userRole !== 'santiye_depo_siparis' || SENT_TO_PURCHASING_STATUSES.has(request?.status || '')
 
   const resolveDbOrder = (trackingOrder: any) => {
     const orderId = trackingOrder?.order_id || trackingOrder?.id
@@ -179,6 +189,8 @@ export default function ProcurementView({
   const [selectedOrderForDelivery, setSelectedOrderForDelivery] = useState<any>(null)
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false)
   const [selectedOrderForReturn, setSelectedOrderForReturn] = useState<any>(null)
+  const [isPriceHistoryModalOpen, setIsPriceHistoryModalOpen] = useState(false)
+  const [priceHistoryMaterial, setPriceHistoryMaterial] = useState<{ name: string; unit: string | null } | null>(null)
   const [isAssignSupplierModalOpen, setIsAssignSupplierModalOpen] = useState(false)
   const [currentMaterialForAssignment, setCurrentMaterialForAssignment] = useState<{
     id: string;
@@ -1355,7 +1367,7 @@ DOVEC GROUP
              
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1">
-                  <h3 className="text-sm font-medium text-red-700">İade Nedeniyle Sipariş</h3>
+                  <h3 className="text-sm font-medium text-gray-900">İade Nedeniyle Sipariş</h3>
                   <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
                     Otomatik
                   </span>
@@ -1600,6 +1612,17 @@ DOVEC GROUP
       {/* Malzeme Bazlı Tedarikçi/Sipariş Yönetimi - İade varsa gösterme */}
       {!hasReturnedMaterials && procurementVisibleItems.length > 0 && (
         <div className="space-y-6">
+          {!canManageMaterialSuppliers && (
+            <div className="flex items-start gap-3 rounded-2xl border border-gray-300 bg-gray-100 px-4 py-3.5 text-sm shadow-sm text-gray-700">
+              <AlertCircle className="h-5 w-5 flex-shrink-0 mt-0.5 text-gray-600" />
+              <div>
+                <p className="font-semibold text-gray-900">Bilgilendirme</p>
+                <p className="mt-0.5">
+                  Bu talep henüz "Satın Almaya Gönderildi" durumuna ulaşmamıştır. Tedarikçi ataması ve sipariş oluşturma işlemleri, talep ilgili onay sürecini tamamlayıp satın almaya gönderildikten sonra gerçekleştirilebilir.
+                </p>
+              </div>
+            </div>
+          )}
           {/* Başlık */}
           <div className="flex items-center justify-between">
             <div>
@@ -1640,7 +1663,7 @@ DOVEC GROUP
                     className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium transition-colors ${
            allSelected
                         ? 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'
-                        : 'bg-navy text-white shadow-sm hover:bg-navy-700'
+                        : 'bg-gray-900 text-white shadow-sm hover:bg-gray-800'
                     }`}
                   >
                     <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
@@ -1681,7 +1704,7 @@ DOVEC GROUP
                             <div 
                               className={`w-5 h-5 rounded-md border-2 flex items-center justify-center transition-colors ${
                 selectedMaterials.has(item.id)
-                                  ? 'bg-navy border-navy'
+                                  ? 'bg-gray-900 border-gray-900'
                                   : 'border-gray-300 hover:border-gray-400'
                               }`}
                             >
@@ -1744,8 +1767,21 @@ DOVEC GROUP
                                   {index + 1}
                                 </div>
                               )}
-                              <h4 className="text-base font-semibold text-gray-900">{item.item_name}</h4>
+                              <h4 className="text-base font-semibold text-gray-900">
+                                {item.item_name}
+                                {item.alt_name && (
+                                  <span className="ml-2 font-normal italic text-gray-500 text-sm">({item.alt_name})</span>
+                                )}
+                              </h4>
                             </div>
+                            <MaterialPriceTrendStrip
+                              materialName={item.item_name}
+                              unit={item.unit}
+                              onOpenDetails={() => {
+                                setPriceHistoryMaterial({ name: item.item_name, unit: item.unit || null })
+                                setIsPriceHistoryModalOpen(true)
+                              }}
+                            />
                             <PurchasingRejectionNote reason={item.purchasing_rejection_reason} />
                             {item.brand && (
                               <div className="flex items-center gap-2 mb-2">
@@ -1792,13 +1828,13 @@ DOVEC GROUP
                                 e.stopPropagation()
                                 handleExportMaterialPDF(item)
                               }}
-                              className="h-8 px-3 text-xs bg-white hover:bg-bordeaux hover:text-white hover:border-bordeaux border-gray-200 text-gray-700 shadow-sm transition-colors"
+                              className="h-8 px-3 text-xs bg-white hover:bg-gray-900 hover:text-white hover:border-gray-900 border-gray-200 text-gray-700 shadow-sm transition-colors"
                               title="Satın Alma Talep Formu PDF Export"
                             >
                               <Download className="h-3 w-3 mr-1" />
                               PDF
                             </Button>
-                            
+
                             {userRole === 'purchasing_officer' &&
                               !purchasingRejectionReason(item) &&
                               (request.status === 'satın almaya gönderildi' ||
@@ -1813,7 +1849,7 @@ DOVEC GROUP
                                   setRejectReason('')
                                   setRejectItem({ id: item.id, item_name: item.item_name })
                                 }}
-                                className="h-8 px-3 text-xs bg-white hover:bg-red-50 border-red-200 text-red-700"
+                                className="h-8 px-3 text-xs bg-white hover:bg-gray-100 border-gray-300 text-gray-700"
                               >
                                 <Ban className="h-3 w-3 mr-1" />
                                 Reddet
@@ -1828,7 +1864,7 @@ DOVEC GROUP
                                 e.stopPropagation()
                                 handleDeleteItemClick(item)
                               }}
-                              className="h-8 px-3 text-xs bg-white hover:bg-red-50 border-gray-200 text-red-600 hover:text-red-700 hover:border-red-300 shadow-sm"
+                              className="h-8 px-3 text-xs bg-white hover:bg-gray-100 border-gray-200 text-gray-600 hover:text-gray-900 hover:border-gray-300 shadow-sm"
                               title="Malzemeyi Kaldır"
                             >
                               <Trash2 className="h-3 w-3 mr-1" />
@@ -1931,7 +1967,7 @@ DOVEC GROUP
                                         })
                                         setIsEditOrderModalOpen(true)
                                       }}
-                                      className="text-sm bg-navy text-white hover:bg-navy-700 font-medium px-3 py-1.5 rounded-lg"
+                                      className="text-sm bg-gray-900 text-white hover:bg-gray-800 font-medium px-3 py-1.5 rounded-lg"
                                     >
                                       Düzenle
                                     </button>
@@ -1980,7 +2016,7 @@ DOVEC GROUP
                                             setSelectedOrderForDelivery({ ...dbOrder, materialItem: item, isEditMode: true })
                                             setIsPartialDeliveryModalOpen(true)
                                           }}
-                                          className="h-9 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-xl"
+                                          className="h-9 px-4 bg-gray-700 hover:bg-gray-800 text-white text-xs font-medium rounded-xl"
                                         >
                                           Teslimatı Düzenle
                                         </Button>
@@ -1993,7 +2029,7 @@ DOVEC GROUP
                                             setSelectedOrderForReturn({ ...dbOrder, materialItem: item })
                                             setIsReturnModalOpen(true)
                                           }}
-                                          className="h-9 px-4 bg-red-600 hover:bg-red-700 text-white text-xs font-medium rounded-xl"
+                                          className="h-9 px-4 bg-gray-800 hover:bg-gray-900 text-white text-xs font-medium rounded-xl"
                                         >
                                           <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
                                           İade
@@ -2142,20 +2178,21 @@ DOVEC GROUP
                                               })
                                               setIsCreateOrderModalOpen(true)
                                             }}
-                                            disabled={item.quantity <= 0}
+                                            disabled={item.quantity <= 0 || !canManageMaterialSuppliers}
+                                            title={!canManageMaterialSuppliers ? 'Sipariş oluşturmak için talebin satın almaya gönderilmesi gerekir' : undefined}
                                             className={`text-xs ${
-                       item.quantity <= 0 
-                                                ? 'bg-gray-300 text-gray-500 cursor-not-allowed' 
+                       item.quantity <= 0 || !canManageMaterialSuppliers
+                                                ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                                                 : supplierOrders.length > 0
-                                                  ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                                                  ? 'bg-gray-800 hover:bg-gray-900 text-white'
                                                   : 'bg-green-600 hover:bg-green-700 text-white'
                                             }`}
                                           >
                                             <Package className="h-3 w-3 mr-1" />
-                                            {item.quantity <= 0 
-                                              ? 'Tamamlandı' 
-                                              : supplierOrders.length > 0 
-                                                ? 'Ek Sipariş' 
+                                            {item.quantity <= 0
+                                              ? 'Tamamlandı'
+                                              : supplierOrders.length > 0
+                                                ? 'Ek Sipariş'
                                                 : 'Sipariş Ver'
                                             }
                                           </Button>
@@ -2169,48 +2206,55 @@ DOVEC GROUP
                             </div>
                             
                             {/* Ek Tedarikçi Ekleme Butonu */}
-                            <div className="mt-4 pt-4 border-t border-gray-200">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setCurrentMaterialForAssignment({
-                                    id: item.id,
-                                    name: item.item_name,
-                                    unit: item.unit
-                                  })
-                                  setIsAssignSupplierModalOpen(true)
-                                }}
-                                className="w-full h-10 border-gray-300 text-gray-700 hover:bg-bordeaux hover:text-white hover:border-bordeaux transition-colors"
-                              >
-                                <Plus className="h-4 w-4 mr-2" />
-                                Başka Tedarikçi Ekle
-                              </Button>
-                            </div>
+                            {canManageMaterialSuppliers && (
+                              <div className="mt-4 pt-4 border-t border-gray-200">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setCurrentMaterialForAssignment({
+                                      id: item.id,
+                                      name: item.item_name,
+                                      unit: item.unit
+                                    })
+                                    setIsAssignSupplierModalOpen(true)
+                                  }}
+                                  className="w-full h-10 border-gray-300 text-gray-700 hover:bg-gray-900 hover:text-white hover:border-gray-900 transition-colors"
+                                >
+                                  <Plus className="h-4 w-4 mr-2" />
+                                  Başka Tedarikçi Ekle
+                                </Button>
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="py-4">
                             <div className="mb-3 text-center">
                               <p className="text-sm text-gray-600 mb-2">Bu malzeme için henüz tedarikçi atanmamış</p>
+                              {!canManageMaterialSuppliers && (
+                                <p className="text-xs font-medium text-gray-500">Tedarikçi ataması, talep satın almaya gönderildikten sonra gerçekleştirilebilir.</p>
+                              )}
                             </div>
                             <div className="flex items-center justify-center gap-3">
-                              <Button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setCurrentMaterialForAssignment({
-                                    id: item.id,
-                                    name: item.item_name,
-                                    unit: item.unit
-                                  })
-                                  setIsAssignSupplierModalOpen(true)
-                                }}
-                                className="bg-bordeaux text-white hover:bg-bordeaux-700 rounded-md"
-                              >
-                                <Building2 className="h-4 w-4 mr-2" />
-                                Tedarikçi Ata
-                              </Button>
-                              
+                              {canManageMaterialSuppliers && (
+                                <Button
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setCurrentMaterialForAssignment({
+                                      id: item.id,
+                                      name: item.item_name,
+                                      unit: item.unit
+                                    })
+                                    setIsAssignSupplierModalOpen(true)
+                                  }}
+                                  className="bg-gray-900 text-white hover:bg-gray-800 rounded-md"
+                                >
+                                  <Building2 className="h-4 w-4 mr-2" />
+                                  Tedarikçi Ata
+                                </Button>
+                              )}
+
                               {/* Kaldır Butonu - Tedarikçi olmayan malzemeler için */}
                               <Button
                                 variant="outline"
@@ -2218,7 +2262,7 @@ DOVEC GROUP
                                   e.stopPropagation()
                                   handleDeleteItemClick(item)
                                 }}
-                                className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 hover:border-red-300"
+                                className="border-gray-300 text-gray-600 hover:bg-gray-100 hover:text-gray-900 hover:border-gray-400"
                               >
                                 <Trash2 className="h-4 w-4 mr-2" />
                                 Kaldır
@@ -2613,28 +2657,30 @@ DOVEC GROUP
                     Teklifi İncele
                   </Button>
                   
-                  <Button
-                    onClick={() => openApprovalModal(offer)}
-                    disabled={approving === offer.id || request?.status === 'approved'}
-                    className={`w-full h-10 font-medium rounded-lg transition-all duration-200 ${
-           offer.is_selected 
-                        ? 'bg-green-600 hover:bg-green-700 text-white' 
-                        : 'bg-navy text-white hover:bg-navy-700'
-                    } disabled:opacity-50`}
-                  >
-                    {approving === offer.id ? (
-                      <>
-                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                        Onaylanıyor...
-                      </>
-                    ) : request?.status === 'approved' ? (
-                      'Onaylandı'
-                    ) : offer.is_selected ? (
-                      '✓ Seçildi'
-                    ) : (
-                      'Bu Teklifi Onayla'
-                    )}
-                  </Button>
+                  {canApproveOffers && (
+                    <Button
+                      onClick={() => openApprovalModal(offer)}
+                      disabled={approving === offer.id || request?.status === 'approved'}
+                      className={`w-full h-10 font-medium rounded-lg transition-all duration-200 ${
+             offer.is_selected
+                          ? 'bg-green-600 hover:bg-green-700 text-white'
+                          : 'bg-gray-900 text-white hover:bg-gray-800'
+                      } disabled:opacity-50`}
+                    >
+                      {approving === offer.id ? (
+                        <>
+                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                          Onaylanıyor...
+                        </>
+                      ) : request?.status === 'approved' ? (
+                        'Onaylandı'
+                      ) : offer.is_selected ? (
+                        '✓ Seçildi'
+                      ) : (
+                        'Bu Teklifi Onayla'
+                      )}
+                    </Button>
+                  )}
                 </div>
                 </CardContent>
               </Card>
@@ -2705,7 +2751,7 @@ DOVEC GROUP
                     variant="ghost"
                     size="sm"
                     onClick={() => removeOfferRow(index)}
-                    className="text-red-500 hover:text-red-600 hover:bg-red-50/50 rounded-full px-3 h-8 transition-all duration-200"
+                    className="text-gray-500 hover:text-gray-700 hover:bg-gray-100/50 rounded-full px-3 h-8 transition-all duration-200"
                   >
                     <X className="h-4 w-4" />
                   </Button>
@@ -2880,7 +2926,7 @@ DOVEC GROUP
                               variant="ghost"
                               size="sm"
                               onClick={() => removeDocument(index, docIndex)}
-                              className="absolute top-1 right-1 h-6 w-6 p-0 bg-red-500 hover:bg-red-400 text-black rounded-full"
+                              className="absolute top-1 right-1 h-6 w-6 p-0 bg-gray-800 hover:bg-gray-700 text-white rounded-full"
                             >
                               <X className="h-3 w-3" />
                             </Button>
@@ -2895,12 +2941,12 @@ DOVEC GROUP
 
                   {/* Upload Instructions */}
                   {offer.documents.length === 0 && (
-                    <div className="text-center py-4 px-4 bg-red-50/50 rounded-xl border border-red-200/50">
-                      <FileText className="w-8 h-8 mx-auto mb-2 text-red-400" />
-                      <p className="text-sm text-red-700 font-medium">
+                    <div className="text-center py-4 px-4 bg-gray-100/70 rounded-xl border border-gray-300">
+                      <FileText className="w-8 h-8 mx-auto mb-2 text-gray-500" />
+                      <p className="text-sm text-gray-800 font-medium">
                         ⚠ Teklif dökümanları zorunludur
                       </p>
-                      <p className="text-xs text-red-600 mt-1">
+                      <p className="text-xs text-gray-600 mt-1">
                         Fiyat listesi, teknik şartname, resmi teklif belgesi vb.
                       </p>
                     </div>
@@ -2983,7 +3029,7 @@ DOVEC GROUP
                   <h2 className="text-xl font-semibold text-gray-900">Sipariş Oluştur</h2>
                   <p className="text-sm text-gray-500 mt-1">{selectedSupplier.name}</p>
                   {currentMaterialForAssignment && (
-                    <p className="text-xs text-blue-600 mt-1">
+                    <p className="text-xs text-gray-600 mt-1">
                       Malzeme: {currentMaterialForAssignment.name}
                     </p>
                   )}
@@ -3410,7 +3456,7 @@ DOVEC GROUP
                   }
                 }}
                 disabled={!orderDetails.deliveryDate || !orderDetails.quantity || parseFloat(orderDetails.quantity) <= 0}
-                className="bg-navy text-white hover:bg-navy-700"
+                className="bg-gray-900 text-white hover:bg-gray-800"
               >
                 Siparişi Oluştur
               </Button>
@@ -3523,7 +3569,7 @@ DOVEC GROUP
                   >
                     Kapat
                   </Button>
-                  {!selectedOffer.is_selected && request?.status !== 'approved' && (
+                  {canApproveOffers && !selectedOffer.is_selected && request?.status !== 'approved' && (
                     <Button
                       onClick={() => {
                         closeOfferModal()
@@ -3610,12 +3656,12 @@ DOVEC GROUP
                 </div>
               </div>
 
-              <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4">
+              <div className="bg-gray-100 border border-gray-300 rounded-xl p-4">
                 <div className="flex gap-3">
-                  <AlertCircle className="h-5 w-5 text-yellow-600 flex-shrink-0 mt-0.5" />
+                  <AlertCircle className="h-5 w-5 text-gray-600 flex-shrink-0 mt-0.5" />
                   <div>
-                    <h4 className="text-sm font-medium text-yellow-800">Dikkat</h4>
-                    <p className="text-sm text-yellow-700 mt-1">
+                    <h4 className="text-sm font-medium text-gray-900">Dikkat</h4>
+                    <p className="text-sm text-gray-700 mt-1">
                       Bu teklifi onayladığınızda satın alma talebi sonuçlandırılacak ve 
                       diğer teklifler reddedilecektir. Bu işlem geri alınamaz.
                     </p>
@@ -3828,7 +3874,7 @@ DOVEC GROUP
                 
                 <Button
                   onClick={handleDownloadPDF}
-                  className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-medium flex items-center gap-2"
+                  className="bg-gray-900 hover:bg-gray-800 text-white px-6 py-3 rounded-xl font-medium flex items-center gap-2"
                 >
                   <Download className="h-5 w-5" />
                   PDF İndir
@@ -3959,21 +4005,25 @@ DOVEC GROUP
                 <Download className="mr-2 h-4 w-4" />
                 PDF
               </Button>
-              <Button
-                variant="outline"
-                onClick={handleBulkSupplierAssignment}
-                className="h-10 rounded-xl border-gray-200 bg-white"
-              >
-                <Building2 className="mr-2 h-4 w-4" />
-                Tedarikçi ata
-              </Button>
-              <Button
-                onClick={handleBulkOrderClick}
-                className="h-10 rounded-xl bg-neutral-950 px-4 text-white hover:bg-neutral-800"
-              >
-                <Package className="mr-2 h-4 w-4" />
-                Toplu sipariş
-              </Button>
+              {canManageMaterialSuppliers && (
+                <Button
+                  variant="outline"
+                  onClick={handleBulkSupplierAssignment}
+                  className="h-10 rounded-xl border-gray-200 bg-white"
+                >
+                  <Building2 className="mr-2 h-4 w-4" />
+                  Tedarikçi ata
+                </Button>
+              )}
+              {canManageMaterialSuppliers && (
+                <Button
+                  onClick={handleBulkOrderClick}
+                  className="h-10 rounded-xl bg-neutral-950 px-4 text-white hover:bg-neutral-800"
+                >
+                  <Package className="mr-2 h-4 w-4" />
+                  Toplu sipariş
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -4130,27 +4180,27 @@ DOVEC GROUP
       <Dialog open={isDeleteItemModalOpen} onOpenChange={setIsDeleteItemModalOpen}>
         <DialogContent className="sm:max-w-md bg-white">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-900">
-              <Trash2 className="w-5 h-5 text-red-600" />
+            <DialogTitle className="flex items-center gap-2 text-gray-900">
+              <Trash2 className="w-5 h-5 text-gray-700" />
               Malzemeyi Kaldır
             </DialogTitle>
           </DialogHeader>
-          
+
           <div className="py-4">
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+            <div className="bg-gray-100 border border-gray-300 rounded-lg p-4 mb-4">
               <div className="flex items-start gap-3">
-                <div className="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0">
-                  <Trash2 className="w-4 h-4 text-red-600" />
+                <div className="w-8 h-8 bg-gray-200 rounded-full flex items-center justify-center flex-shrink-0">
+                  <Trash2 className="w-4 h-4 text-gray-700" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-medium text-red-900 mb-1">
-                    {request?.purchase_request_items?.length === 1 
-                      ? 'Talep Silinecek' 
+                  <h4 className="text-sm font-medium text-gray-900 mb-1">
+                    {request?.purchase_request_items?.length === 1
+                      ? 'Talep Silinecek'
                       : 'Malzeme Silinecek'
                     }
                   </h4>
                   {itemToDelete && (
-                    <p className="text-sm text-red-800">
+                    <p className="text-sm text-gray-800">
                       {request?.purchase_request_items?.length === 1 ? (
                         <>
                           "<strong>{itemToDelete.item_name}</strong>" son malzemedir. 
@@ -4192,17 +4242,17 @@ DOVEC GROUP
             </p>
             
             {request?.purchase_request_items?.length === 1 ? (
-              <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+              <div className="text-xs text-gray-700 bg-gray-100 border border-gray-300 rounded-lg p-3">
                 <strong>⚠️ Uyarı:</strong> Bu son malzemedir. Kaldırıldığında talep ve tüm ilişkili siparişler otomatik olarak silinecek ve talepler sayfasına yönlendirileceksiniz.
               </div>
             ) : itemToDelete && (() => {
-              const itemOrders = Array.isArray(materialOrders) 
+              const itemOrders = Array.isArray(materialOrders)
                 ? materialOrders.filter((order: any) => order.material_item_id === itemToDelete.id)
                 : []
-              
+
               if (itemOrders.length > 0) {
                 return (
-                  <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                  <div className="text-xs text-gray-700 bg-gray-100 border border-gray-300 rounded-lg p-3">
                     <strong>⚠️ Uyarı:</strong> Bu malzeme için oluşturulmuş <strong>{itemOrders.length} sipariş</strong>, teslimatlar ve faturalar da silinecektir.
                   </div>
                 )
@@ -4225,7 +4275,7 @@ DOVEC GROUP
               type="button"
               onClick={confirmDeleteItem}
               disabled={deletingItem}
-              className="flex-1 bg-red-600 hover:bg-red-700 text-white"
+              className="flex-1 bg-gray-900 hover:bg-gray-800 text-white"
             >
               {deletingItem ? (
                 <>
@@ -4272,6 +4322,16 @@ DOVEC GROUP
           await refreshAfterDelivery()
         }}
         showToast={showToast}
+      />
+
+      <MaterialPriceHistoryModal
+        isOpen={isPriceHistoryModalOpen}
+        onClose={() => {
+          setIsPriceHistoryModalOpen(false)
+          setPriceHistoryMaterial(null)
+        }}
+        materialName={priceHistoryMaterial?.name || null}
+        unit={priceHistoryMaterial?.unit}
       />
     </>
   )

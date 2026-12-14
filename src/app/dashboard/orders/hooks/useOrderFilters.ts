@@ -3,6 +3,7 @@
  * Sipariş filtre state yönetimi
  *
  * Şantiye detayından gelen `?site=Şantiye Adı` bağlantısı filtreyi açar.
+ * Teklif sayfasından gelen `?search=TLP-0001` bağlantısı arama kutusunu doldurur.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -13,14 +14,21 @@ function siteNamesFromSearchParams(searchParams: { getAll: (name: string) => str
   return [...new Set(searchParams.getAll('site').map((value) => value.trim()).filter(Boolean))]
 }
 
+function searchTermFromSearchParams(searchParams: { get: (name: string) => string | null }): string {
+  return (searchParams.get('search') || '').trim()
+}
+
 export function useOrderFilters() {
   const searchParams = useSearchParams()
   const siteFromUrl = useMemo(() => siteNamesFromSearchParams(searchParams), [searchParams])
   const siteFromUrlKey = siteFromUrl.join('\u0001')
   const appliedUrlKey = useRef(siteFromUrlKey)
 
-  const [searchTerm, setSearchTerm] = useState('')
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
+  const searchFromUrl = useMemo(() => searchTermFromSearchParams(searchParams), [searchParams])
+  const appliedSearchUrlKey = useRef(searchFromUrl)
+
+  const [searchTerm, setSearchTerm] = useState(searchFromUrl)
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(searchFromUrl)
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [siteFilter, setSiteFilter] = useState<string[]>(siteFromUrl)
   const [dateRange, setDateRange] = useState<{ from: Date | undefined; to?: Date | undefined }>({
@@ -37,6 +45,15 @@ export function useOrderFilters() {
     setSiteFilter(siteFromUrl)
     setCurrentPage(1)
   }, [siteFromUrl, siteFromUrlKey])
+
+  // Teklif/talep sayfasından `?search=...` ile client navigation ile gelince arama kutusunu güncelle.
+  useEffect(() => {
+    if (appliedSearchUrlKey.current === searchFromUrl) return
+    appliedSearchUrlKey.current = searchFromUrl
+    setSearchTerm(searchFromUrl)
+    setDebouncedSearchTerm(searchFromUrl)
+    setCurrentPage(1)
+  }, [searchFromUrl])
 
   // Debounced search effect
   useEffect(() => {

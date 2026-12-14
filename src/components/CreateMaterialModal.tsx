@@ -39,7 +39,7 @@ interface CreateMaterialModalProps {
   initialClass?: string
   initialGroup?: string
   restrictToStationery?: boolean
-  onMaterialCreated?: (material: { class: string; group: string; item_name: string }) => void
+  onMaterialCreated?: (material: { class: string; group: string; item_name: string; alt_name?: string }) => void
 }
 
 export function CreateMaterialModal({
@@ -60,7 +60,8 @@ export function CreateMaterialModal({
   const [formData, setFormData] = useState({
     class: initialClass,
     group: initialGroup,
-    item_name: ''
+    item_name: '',
+    alt_name: ''
   })
 
   // Malzeme sınıflarını yükle
@@ -184,7 +185,8 @@ export function CreateMaterialModal({
         .insert({
           class: formData.class,
           group: formData.group,
-          item_name: formData.item_name
+          item_name: formData.item_name,
+          alt_name: formData.alt_name.trim() || null
         })
 
       if (error) throw error
@@ -193,14 +195,15 @@ export function CreateMaterialModal({
 
       // Callback'i çağır
       if (onMaterialCreated) {
-        onMaterialCreated(formData)
+        onMaterialCreated({ ...formData, alt_name: formData.alt_name.trim() || undefined })
       }
 
       // Formu sıfırla ve kapat
       setFormData({
         class: initialClass,
         group: initialGroup,
-        item_name: ''
+        item_name: '',
+        alt_name: ''
       })
       onOpenChange(false)
     } catch (error) {
@@ -311,6 +314,19 @@ export function CreateMaterialModal({
               <Input
                 value={formData.item_name}
                 onChange={(e) => setFormData(prev => ({ ...prev, item_name: e.target.value }))}
+                className="w-full h-12 bg-gray-50 border-0 rounded-xl hover:bg-gray-100 transition-all duration-200 focus:ring-2 focus:ring-gray-900 focus:ring-offset-0 text-sm"
+              />
+            </div>
+
+            {/* Alt Name Input (optional) */}
+            <div className="space-y-2">
+              <Label className="text-sm font-medium text-gray-900">
+                Diğer Dillerde Adı <span className="font-normal text-gray-400">(opsiyonel, ör. Latince)</span>
+              </Label>
+              <Input
+                value={formData.alt_name}
+                onChange={(e) => setFormData(prev => ({ ...prev, alt_name: e.target.value }))}
+                placeholder="Örn: Ficus benjamina"
                 className="w-full h-12 bg-gray-50 border-0 rounded-xl hover:bg-gray-100 transition-all duration-200 focus:ring-2 focus:ring-gray-900 focus:ring-offset-0 text-sm"
               />
             </div>

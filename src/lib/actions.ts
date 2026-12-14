@@ -596,6 +596,7 @@ export async function createMultiMaterialPurchaseRequest(data: {
     material_class?: string
     material_group?: string
     material_item_name?: string
+    alt_name?: string        // Diğer dillerde adı (ör. Latince) - opsiyonel
     specifications?: string  // Her malzeme için ayrı teknik özellikler
     purpose: string          // Her malzeme için ayrı kullanım amacı - ZORUNLU
     delivery_date?: string   // Her malzeme için ayrı teslimat tarihi
@@ -726,6 +727,7 @@ export async function createMultiMaterialPurchaseRequest(data: {
       brand: material.brand || null,
       material_class: material.material_class || null,
       material_group: material.material_group || null,
+      alt_name: material.alt_name || null, // Diğer dillerde adı (ör. Latince)
       image_urls: material.image_urls || null, // Her malzeme için ayrı resimler
       product_id: material.product_id || null, // Products tablosundan seçilen ürün ID'si
       contract_item_id: material.contract_item_id || null

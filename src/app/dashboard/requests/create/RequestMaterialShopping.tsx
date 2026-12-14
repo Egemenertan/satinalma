@@ -98,7 +98,7 @@ export function RequestMaterialShopping({
 
   const [searchQuery, setSearchQuery] = useState('')
   const [localCreatedMaterials, setLocalCreatedMaterials] = useState<
-    Array<{ class: string; group: string; item_name: string }>
+    Array<{ class: string; group: string; item_name: string; alt_name?: string }>
   >([])
   const [activeContracts, setActiveContracts] = useState<ActiveContractOption[]>([])
   const [showCreateMaterialModal, setShowCreateMaterialModal] = useState(false)
@@ -610,7 +610,8 @@ export function RequestMaterialShopping({
             id: `new-${Date.now()}`,
             name: material.item_name,
             class: material.class || selectedCategory || 'Genel',
-            group: material.group || selectedSubCategory || ''
+            group: material.group || selectedSubCategory || '',
+            alt_name: material.alt_name
           }
 
           setSelectedMaterial(createdMaterial)

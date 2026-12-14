@@ -24,6 +24,7 @@ export interface PurchaseRequestItem {
   image_urls?: string[]  // Malzeme görselleri
   contract_item_id?: string | null
   purchasing_rejection_reason?: string | null
+  alt_name?: string | null
 }
 
 export interface PurchaseRequest {

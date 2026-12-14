@@ -89,11 +89,11 @@ export function useOfferData(requestId: string) {
           *, 
           delivery_date,
           purchase_request_items(
-            id, item_name, description, quantity, unit, 
-            specifications, brand, original_quantity, 
+            id, item_name, description, quantity, unit,
+            specifications, brand, original_quantity,
             image_urls, purpose, delivery_date, product_id,
             material_group, material_group_code,
-            material_class, material_item_name,
+            material_class, material_item_name, alt_name,
             contract_item_id,
             purchasing_rejection_reason
           )
@@ -246,25 +246,45 @@ export function useOfferData(requestId: string) {
         return materialSuppliersData
       }
 
+      // NOT: Burada .in('material_item', materialNames) KULLANMA. PostgREST'in
+      // tırnaksız in.() listesi her elemanın baştaki/sondaki boşluklarını
+      // kırpıyor (sadece "," "(" ")" içeren değerler tırnaklanıyor — bkz.
+      // @supabase/postgrest-js PostgrestFilterBuilder.in). item_name alanında
+      // baştaki/sondaki boşluk varsa (ör. " 1081 DEKOR EKSPORT RULO ") bu
+      // filtre eşleşmeyi sessizce kaçırıyor ve kayıtlı tedarikçi olsa bile
+      // badge "Tedarikçi Yok" gösteriyordu.
+      // Filtresiz tam tablo çekimi de ÇALIŞMIYOR: PostgREST varsayılan olarak
+      // yanıtı 1000 satırla sınırlıyor (bu tabloda 2600+ satır var), bu yüzden
+      // aradığımız kayıtlar sessizce kesilen kısma düşebiliyor. Bu yüzden her
+      // malzeme adı için ayrı bir .eq() sorgusu atıp (bu filtre boşluk/kırpma
+      // sorunu yaşamıyor) sonuçları birleştiriyoruz.
       const materialNames = [...new Set(
         items.flatMap((item: any) => [item.item_name, item.material_item_name]).filter(Boolean)
       )] as string[]
 
-      const { data: supplierMaterialsAll, error: materialsError } = await supabase
-        .from('supplier_materials')
-        .select(`
-          id,
-          supplier_id,
-          material_item,
-          supplier:suppliers(
-            id, name, contact_person, phone, email
-          )
-        `)
-        .in('material_item', materialNames)
+      const supplierMaterialsResults = await Promise.all(
+        materialNames.map((name) =>
+          supabase
+            .from('supplier_materials')
+            .select(`
+              id,
+              supplier_id,
+              material_item,
+              supplier:suppliers(
+                id, name, contact_person, phone, email
+              )
+            `)
+            .eq('material_item', name)
+        )
+      )
 
-      if (materialsError) {
-        console.error('❌ supplier_materials sorgu hatası:', materialsError)
-      }
+      const supplierMaterialsAll = supplierMaterialsResults.flatMap((result, index) => {
+        if (result.error) {
+          console.error('❌ supplier_materials sorgu hatası:', materialNames[index], result.error)
+          return []
+        }
+        return result.data || []
+      })
 
       for (const item of items) {
         const itemKey = normalizeMaterialName(item.item_name)

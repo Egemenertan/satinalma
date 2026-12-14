@@ -19,6 +19,7 @@ export interface MaterialItem {
   description?: string
   class?: string
   group?: string
+  alt_name?: string
 }
 
 export interface CartItem {
@@ -28,6 +29,7 @@ export interface CartItem {
   material_item_name: string
   material_name: string
   material_description: string
+  alt_name?: string
   unit: string
   quantity: string
   brand: string
@@ -294,6 +296,7 @@ export function createEmptyCartItem(
     material_item_name: item.name,
     material_name: item.name,
     material_description: item.description || '',
+    alt_name: item.alt_name || '',
     unit: '',
     quantity: '',
     brand: '',

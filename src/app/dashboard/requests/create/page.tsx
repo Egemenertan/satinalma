@@ -113,7 +113,7 @@ export default function CreatePurchaseRequestPage() {
   
   // Search state
   const [searchQuery, setSearchQuery] = useState('')
-  const [localCreatedMaterials, setLocalCreatedMaterials] = useState<Array<{ class: string; group: string; item_name: string }>>([])
+  const [localCreatedMaterials, setLocalCreatedMaterials] = useState<Array<{ class: string; group: string; item_name: string; alt_name?: string }>>([])
   const [activeContracts, setActiveContracts] = useState<ActiveContractOption[]>([])
   
   // Create Material Modal
@@ -575,6 +575,7 @@ export default function CreatePurchaseRequestPage() {
             material_class: material.material_class,
             material_group: material.material_group,
             material_item_name: material.material_item_name,
+            alt_name: material.alt_name || undefined,
             specifications: material.specifications,
             purpose: material.purpose,
             delivery_date: material.delivery_date,
@@ -907,7 +908,8 @@ export default function CreatePurchaseRequestPage() {
             id: `new-${Date.now()}`,
             name: material.item_name,
             class: material.class || selectedCategory || 'Genel',
-            group: material.group || selectedSubCategory || ''
+            group: material.group || selectedSubCategory || '',
+            alt_name: material.alt_name
           }
 
           setSelectedMaterial(createdMaterial)

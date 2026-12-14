@@ -12,17 +12,29 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { FileDown, RefreshCw } from 'lucide-react'
+import {
+  AlertCircle,
+  Boxes,
+  FileDown,
+  Package,
+  Receipt,
+  RefreshCw,
+  Wallet,
+} from 'lucide-react'
 import {
   formatDepartmentPdfLabel,
   type DepartmentSpendingReport,
 } from '@/lib/reports/departmentSpending'
 import { titleCaseTr } from '@/lib/reports/titleCase'
+import { BarMeter, BarRow, KpiCard, ReportNotice, TrendChip } from './ReportVisuals'
 import { ReportPeriodFilters, type PeriodMode } from './ReportPeriodFilters'
 import {
+  computeTrend,
   currentMonthValue,
   formatDateRangeLabel,
   formatTotals,
+  previousDateRange,
+  previousMonthValue,
   tc,
 } from './reportFormat'
 
@@ -44,6 +56,7 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
   const [pdfBusy, setPdfBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [report, setReport] = useState<DepartmentSpendingReport | null>(null)
+  const [prevReport, setPrevReport] = useState<DepartmentSpendingReport | null>(null)
 
   const loadMeta = useCallback(async () => {
     if (isSite) {
@@ -77,6 +90,24 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
     return params.toString()
   }, [isSite, department, site, periodMode, month, dateFrom, dateTo])
 
+  /** Trend rozetleri için bir önceki, eşit uzunluktaki dönem */
+  const prevQueryString = useMemo(() => {
+    const params = new URLSearchParams()
+    params.set('dimension', dimension)
+    if (!isSite && department !== 'all') params.set('department', department)
+    if (isSite && site !== 'all') params.set('site', site)
+    if (periodMode === 'month') {
+      params.set('month', previousMonthValue(month))
+    } else if (dateFrom && dateTo) {
+      const prev = previousDateRange(dateFrom, dateTo)
+      params.set('dateFrom', prev.dateFrom)
+      params.set('dateTo', prev.dateTo)
+    } else {
+      return ''
+    }
+    return params.toString()
+  }, [isSite, department, site, periodMode, month, dateFrom, dateTo])
+
   const loadReport = useCallback(async () => {
     if (periodMode === 'custom' && (!dateFrom || !dateTo)) {
       setError(titleCaseTr('Özel Tarih İçin Başlangıç Ve Bitiş Seçin'))
@@ -89,13 +120,22 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || titleCaseTr('Rapor Alınamadı'))
       setReport(data as DepartmentSpendingReport)
+
+      if (prevQueryString) {
+        fetch(`/api/reports/department-spending?${prevQueryString}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => setPrevReport(d))
+          .catch(() => setPrevReport(null))
+      } else {
+        setPrevReport(null)
+      }
     } catch (e: any) {
       setReport(null)
       setError(e?.message || titleCaseTr('Rapor Alınamadı'))
     } finally {
       setLoading(false)
     }
-  }, [periodMode, dateFrom, dateTo, queryString])
+  }, [periodMode, dateFrom, dateTo, queryString, prevQueryString])
 
   useEffect(() => {
     void loadReport()
@@ -163,6 +203,18 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
   const summary = report?.summary
   const breakdown = isSite ? report?.siteBreakdown || [] : report?.departmentBreakdown || []
   const showBreakdown = breakdown.length > 0 && (isSite ? site === 'all' : department === 'all')
+  const maxBreakdownUsd = Math.max(
+    1,
+    ...breakdown.map((row) => row.totalUsd ?? row.totalsByCurrency.reduce((s, c) => s + c.amount, 0))
+  )
+  const maxPurposeUsd = Math.max(
+    1,
+    ...(report?.insights.topPurposes.map(
+      (p) => p.totalUsd ?? p.totalsByCurrency.reduce((s, c) => s + c.amount, 0)
+    ) || [1])
+  )
+  const requestTrend = computeTrend(summary?.requestCount, prevReport?.summary.requestCount)
+  const spendTrend = computeTrend(summary?.totalUsd ?? null, prevReport?.summary.totalUsd ?? null)
 
   return (
     <div className="space-y-8">
@@ -196,7 +248,7 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
             size="sm"
             onClick={exportPdf}
             disabled={!report || pdfBusy || loading}
-            className="bg-bordeaux text-white hover:bg-bordeaux-700"
+            className="bg-elegant-black text-white hover:bg-elegant-gray-800 dark:bg-white dark:text-elegant-black dark:hover:bg-elegant-gray-200"
           >
             <FileDown className={cn('mr-2 h-4 w-4', pdfBusy && 'animate-pulse')} />
             {pdfBusy ? titleCaseTr('PDF Hazırlanıyor') : titleCaseTr('PDF İndir')}
@@ -254,9 +306,12 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
       />
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-6 py-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-          {tc(error)}
-        </div>
+        <ReportNotice tone="error">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            {tc(error)}
+          </span>
+        </ReportNotice>
       )}
 
       {loading && !report ? (
@@ -279,45 +334,52 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
           )}
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <SummaryCard
+            <KpiCard
+              icon={Boxes}
               label={titleCaseTr('Talep Sayısı')}
               value={summary.requestCount.toLocaleString('tr-TR')}
               hint={titleCaseTr('Dönem İçinde Oluşturulan')}
+              trend={requestTrend}
             />
-            <SummaryCard
+            <KpiCard
+              icon={Package}
               label={titleCaseTr('Malzeme Kalemi')}
               value={summary.materialLineCount.toLocaleString('tr-TR')}
               hint={`${titleCaseTr('Toplam Miktar')}: ${summary.materialQuantitySum.toLocaleString('tr-TR')}`}
             />
-            <SummaryCard
+            <KpiCard
+              icon={Receipt}
               label={titleCaseTr('Fatura Adedi')}
               value={summary.invoiceCount.toLocaleString('tr-TR')}
               hint={titleCaseTr('Dönem Faturaları')}
             />
-            <div className="rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm dark:border-elegant-gray-800 dark:bg-elegant-gray-900">
-              <span className="text-[11px] font-semibold text-elegant-gray-500">
-                {titleCaseTr('Toplam Tutar')}
-              </span>
-              <p className="mt-2 font-mono text-base font-bold tracking-tight text-elegant-black dark:text-white leading-snug">
-                {formatTotals(summary.totalsByCurrency)}
-              </p>
+            <div className="rounded-xl border border-elegant-black/15 bg-white p-5 shadow-sm dark:border-elegant-gray-700 dark:bg-elegant-gray-900">
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-elegant-gray-500">
+                  {titleCaseTr('Toplam Tutar')}
+                </span>
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-elegant-gray-50 text-elegant-gray-500 dark:bg-elegant-gray-800 dark:text-elegant-gray-400">
+                  <Wallet className="size-4" />
+                </span>
+              </div>
               {summary.totalUsd != null ? (
-                <p className="mt-2 font-mono text-xl font-bold text-[#01E884]">
-                  ≈{' '}
+                <p className="mt-3 font-mono text-3xl font-bold tracking-tight text-elegant-black dark:text-white">
                   {summary.totalUsd.toLocaleString('tr-TR', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
-                  })}{' '}
-                  USD
+                  })}
+                  <span className="ml-1 text-sm font-semibold text-elegant-gray-500">USD</span>
                 </p>
               ) : (
-                <p className="mt-1 text-xs text-elegant-gray-500">{titleCaseTr('USD Kuru Alınamadı')}</p>
+                <p className="mt-3 text-2xl font-bold text-elegant-black dark:text-white">—</p>
               )}
+              <p className="mt-1 text-xs text-elegant-gray-500">{formatTotals(summary.totalsByCurrency)}</p>
               <p className="mt-1 text-xs text-elegant-gray-500">
                 {summary.fxDate
                   ? `${titleCaseTr('Güncel Kur')} · ${summary.fxDate}${summary.fxIncomplete ? ` (${titleCaseTr('Kısmi')})` : ''}`
                   : titleCaseTr('Fatura Grand Total / Amount')}
               </p>
+              {spendTrend && <TrendChip trend={spendTrend} className="mt-3" />}
             </div>
           </div>
 
@@ -334,63 +396,56 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
                     ))}
                   </ul>
                 )}
-                <div className="mt-4 space-y-3">
+                <div className="mt-4 space-y-4">
                   {report.insights.topPurposes.length === 0 ? (
                     <p className="text-sm text-elegant-gray-500">{titleCaseTr('Amaç Verisi Yok')}</p>
                   ) : (
                     report.insights.topPurposes.map((p, i) => (
-                      <div
-                        key={p.purpose}
-                        className="rounded-lg border border-elegant-gray-100 px-3 py-2.5 dark:border-elegant-gray-800"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-semibold text-elegant-black dark:text-white">
-                              <span className="text-[#01E884]">{i + 1}.</span> {tc(p.purpose)}
-                              {p.sharePct != null && (
-                                <span className="ml-2 text-xs font-medium text-elegant-gray-500">
-                                  %{p.sharePct.toLocaleString('tr-TR')}
-                                </span>
-                              )}
-                            </p>
-                            {p.descriptions.length > 0 && (
-                              <div className="mt-1 space-y-0.5">
-                                {p.descriptions.map((d) => (
-                                  <p key={d} className="text-xs text-elegant-gray-500 break-words">
-                                    {tc(d)}
-                                  </p>
-                                ))}
-                              </div>
-                            )}
+                      <div key={p.purpose} className="space-y-2">
+                        <BarRow
+                          rank={i + 1}
+                          label={tc(p.purpose)}
+                          value={p.totalUsd ?? p.totalsByCurrency.reduce((s, c) => s + c.amount, 0)}
+                          maxValue={maxPurposeUsd}
+                          valueLabel={
+                            p.totalUsd != null
+                              ? `${p.totalUsd.toLocaleString('tr-TR', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })} USD${p.sharePct != null ? ` · %${p.sharePct.toLocaleString('tr-TR')}` : ''}`
+                              : formatTotals(p.totalsByCurrency)
+                          }
+                        />
+                        {p.descriptions.length > 0 && (
+                          <div className="space-y-0.5 pl-7">
+                            {p.descriptions.map((d) => (
+                              <p key={d} className="text-xs text-elegant-gray-500 break-words">
+                                {tc(d)}
+                              </p>
+                            ))}
                           </div>
-                          <div className="shrink-0 text-right">
-                            <p className="font-mono text-sm font-bold text-elegant-black dark:text-white">
-                              {p.totalUsd != null
-                                ? `${p.totalUsd.toLocaleString('tr-TR', {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })} USD`
-                                : '—'}
-                            </p>
-                            <p className="text-xs text-elegant-gray-500">
-                              {formatTotals(p.totalsByCurrency)}
-                            </p>
-                          </div>
-                        </div>
+                        )}
                       </div>
                     ))
                   )}
                 </div>
               </div>
 
-              <div className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-5 shadow-sm dark:border-amber-900/50 dark:bg-amber-950/20">
-                <h3 className="text-lg font-semibold tracking-tight text-elegant-black dark:text-white">
-                  {titleCaseTr('Büyük Harcamalar')} (≥{' '}
-                  {report.insights.largeSpendThresholdUsd.toLocaleString('tr-TR')} USD)
-                </h3>
-                <p className="mt-1 text-sm text-elegant-gray-500">
-                  {report.insights.largeSpends.length} {titleCaseTr('Kalem')}
-                </p>
+              <div className="rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm dark:border-elegant-gray-800 dark:bg-elegant-gray-900">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold tracking-tight text-elegant-black dark:text-white">
+                      {titleCaseTr('Büyük Harcamalar')}
+                    </h3>
+                    <p className="mt-0.5 text-sm text-elegant-gray-500">
+                      {titleCaseTr('Eşik')}: ≥{' '}
+                      {report.insights.largeSpendThresholdUsd.toLocaleString('tr-TR')} USD
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-elegant-gray-200 bg-elegant-gray-50 px-2.5 py-1 text-xs font-semibold text-elegant-gray-700 dark:border-elegant-gray-700 dark:bg-elegant-gray-800 dark:text-elegant-gray-200">
+                    {report.insights.largeSpends.length} {titleCaseTr('Kalem')}
+                  </span>
+                </div>
                 <div className="mt-4 max-h-[320px] space-y-2 overflow-y-auto">
                   {report.insights.largeSpends.length === 0 ? (
                     <p className="text-sm text-elegant-gray-500">
@@ -400,7 +455,7 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
                     report.insights.largeSpends.map((s) => (
                       <div
                         key={`${s.requestNumber}-${s.itemName}-${s.totalUsd}`}
-                        className="rounded-lg border border-amber-100 bg-white/80 px-3 py-2.5 dark:border-amber-900/40 dark:bg-elegant-gray-900/60"
+                        className="rounded-lg border border-elegant-gray-100 bg-elegant-gray-50/60 px-3 py-2.5 dark:border-elegant-gray-800 dark:bg-elegant-gray-900/60"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
@@ -455,38 +510,46 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
                       <th className="px-5 py-3 text-right">{titleCaseTr('Miktar')}</th>
                       <th className="px-5 py-3 text-right">{titleCaseTr('Fatura')}</th>
                       <th className="px-5 py-3 text-right">{titleCaseTr('Harcama')}</th>
+                      <th className="px-5 py-3">{titleCaseTr('Pay')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-elegant-gray-100 dark:divide-elegant-gray-800">
-                    {breakdown.map((row) => (
-                      <tr
-                        key={row.department}
-                        className="hover:bg-elegant-gray-50/80 dark:hover:bg-elegant-gray-800/50"
-                      >
-                        <td className="px-5 py-3.5 font-medium text-elegant-black dark:text-white">
-                          {tc(row.department)}
-                        </td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{row.requestCount}</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{row.materialLineCount}</td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">
-                          {row.materialQuantitySum.toLocaleString('tr-TR')}
-                        </td>
-                        <td className="px-5 py-3.5 text-right tabular-nums">{row.invoiceCount}</td>
-                        <td className="px-5 py-3.5 text-right font-medium">
-                          <div>{formatTotals(row.totalsByCurrency)}</div>
-                          {row.totalUsd != null && (
-                            <div className="mt-0.5 text-xs font-mono text-elegant-gray-500">
-                              ≈{' '}
-                              {row.totalUsd.toLocaleString('tr-TR', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}{' '}
-                              USD
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                    {breakdown.map((row) => {
+                      const rowUsd =
+                        row.totalUsd ?? row.totalsByCurrency.reduce((s, c) => s + c.amount, 0)
+                      return (
+                        <tr
+                          key={row.department}
+                          className="hover:bg-elegant-gray-50/80 dark:hover:bg-elegant-gray-800/50"
+                        >
+                          <td className="px-5 py-3.5 font-medium text-elegant-black dark:text-white">
+                            {tc(row.department)}
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">{row.requestCount}</td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">{row.materialLineCount}</td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">
+                            {row.materialQuantitySum.toLocaleString('tr-TR')}
+                          </td>
+                          <td className="px-5 py-3.5 text-right tabular-nums">{row.invoiceCount}</td>
+                          <td className="px-5 py-3.5 text-right font-medium">
+                            <div>{formatTotals(row.totalsByCurrency)}</div>
+                            {row.totalUsd != null && (
+                              <div className="mt-0.5 text-xs font-mono text-elegant-gray-500">
+                                ≈{' '}
+                                {row.totalUsd.toLocaleString('tr-TR', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                USD
+                              </div>
+                            )}
+                          </td>
+                          <td className="w-28 px-5 py-3.5">
+                            <BarMeter value={rowUsd} maxValue={maxBreakdownUsd} />
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -600,16 +663,6 @@ export function SpendingReportPanel({ dimension }: { dimension: SpendingDimensio
           </div>
         </>
       ) : null}
-    </div>
-  )
-}
-
-function SummaryCard({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return (
-    <div className="rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm dark:border-elegant-gray-800 dark:bg-elegant-gray-900">
-      <span className="text-sm font-semibold text-elegant-gray-500">{label}</span>
-      <p className="mt-2 text-4xl font-bold tracking-tight text-elegant-black dark:text-white">{value}</p>
-      <p className="mt-1 text-sm text-elegant-gray-500">{hint}</p>
     </div>
   )
 }

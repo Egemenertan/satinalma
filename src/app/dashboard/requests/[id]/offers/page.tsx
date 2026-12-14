@@ -4,7 +4,9 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { useParams, useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { ArrowLeft, AlertCircle } from 'lucide-react'
+import { ArrowLeft, AlertCircle, ShoppingCart } from 'lucide-react'
+import { canAccessPage } from '@/lib/roles'
+import type { UserRole } from '@/lib/types'
 import { useToast } from '@/components/ui/toast'
 import { useOfferData } from '@/components/offers/hooks/useOfferData'
 import { RequestContractBindingsList } from '@/components/contracts/ContractSummaryCard'
@@ -119,6 +121,14 @@ export default function OffersPage() {
   // Retry function for error recovery
   const handleRetry = () => {
     refreshData()
+  }
+
+  const handleGoBack = () => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back()
+    } else {
+      router.push('/dashboard/requests')
+    }
   }
 
   if (loading) {
@@ -372,6 +382,9 @@ export default function OffersPage() {
     request.construction_sites?.name ||
     request.department
 
+  const canViewOrder =
+    materialOrders.length > 0 && canAccessPage(userRole as UserRole, '/dashboard/orders')
+
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Başlık — alttaki iki sütunla aynı genişlik */}
@@ -384,7 +397,7 @@ export default function OffersPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => router.push('/dashboard/requests')}
+                onClick={handleGoBack}
                 className="flex items-center gap-2 hover:bg-gray-100 rounded-lg px-3 h-9"
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -397,10 +410,10 @@ export default function OffersPage() {
               </div>
             </div>
 
-            {/* Sağ taraf - Status badge'leri */}
+            {/* Sağ taraf - Status badge'leri ve sipariş butonu (en sağda) */}
             <div className="flex items-center gap-3">
               <Badge className={`border ${getUrgencyColor(request.urgency_level)} text-xs px-2 py-1`}>
-                {request.urgency_level === 'critical' ? 'Kritik' : 
+                {request.urgency_level === 'critical' ? 'Kritik' :
                  request.urgency_level === 'high' ? 'Yüksek' :
                  request.urgency_level === 'normal' ? 'Normal' : 'Düşük'}
               </Badge>
@@ -421,6 +434,16 @@ export default function OffersPage() {
                  request.status === 'satın almaya gönderildi' ? 'Satın Almaya Gönderildi' :
                  request.status === 'eksik malzemeler talep edildi' ? 'Eksik Malzemeler Talep Edildi' : request.status}
               </Badge>
+              {canViewOrder && (
+                <Button
+                  size="sm"
+                  onClick={() => router.push(`/dashboard/orders?search=${encodeURIComponent(request.request_number)}`)}
+                  className="flex items-center gap-2 h-9 rounded-lg px-4 bg-gray-900 text-white hover:bg-gray-800 border-0 shadow-sm transition-colors duration-200"
+                >
+                  <ShoppingCart className="h-4 w-4" />
+                  <span className="text-sm font-medium">Siparişi Görüntüle</span>
+                </Button>
+              )}
             </div>
           </div>
 
@@ -431,7 +454,7 @@ export default function OffersPage() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => router.push('/dashboard/requests')}
+                  onClick={handleGoBack}
                   className="flex items-center gap-1 hover:bg-gray-100 rounded-lg px-2 h-7"
                 >
                   <ArrowLeft className="h-3 w-3" />
@@ -464,6 +487,16 @@ export default function OffersPage() {
                    request.status === 'eksik malzemeler talep edildi' ? 'Eksik Malzemeler Talep Edildi' : request.status}
                 </Badge>
               </div>
+              {canViewOrder && (
+                <Button
+                  size="sm"
+                  onClick={() => router.push(`/dashboard/orders?search=${encodeURIComponent(request.request_number)}`)}
+                  className="flex items-center gap-2 h-8 rounded-lg px-3 bg-gray-900 text-white hover:bg-gray-800 border-0 shadow-sm transition-colors duration-200 w-full justify-center"
+                >
+                  <ShoppingCart className="h-3.5 w-3.5" />
+                  <span className="text-xs font-medium">Siparişi Görüntüle</span>
+                </Button>
+              )}
             </div>
           </div>
         </div>

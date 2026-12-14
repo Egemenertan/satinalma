@@ -1,6 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import { SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -41,13 +42,18 @@ export function ReportPeriodFilters({
   return (
     <div className="rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm dark:border-elegant-gray-800 dark:bg-elegant-gray-900">
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="text-sm font-semibold tracking-tight text-elegant-black dark:text-white">
-            {titleCaseTr('Filtreler')}
-          </h3>
-          <p className="mt-0.5 text-xs text-elegant-gray-500">
-            {titleCaseTr(hint || 'Aylık Veya Özel Tarih Aralığı İle Rapor Alın')}
-          </p>
+        <div className="flex items-center gap-2">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-elegant-gray-50 text-elegant-gray-500 dark:bg-elegant-gray-800 dark:text-elegant-gray-400">
+            <SlidersHorizontal className="size-4" />
+          </span>
+          <div>
+            <h3 className="text-sm font-semibold tracking-tight text-elegant-black dark:text-white">
+              {titleCaseTr('Filtreler')}
+            </h3>
+            <p className="mt-0.5 text-xs text-elegant-gray-500">
+              {titleCaseTr(hint || 'Aylık Veya Özel Tarih Aralığı İle Rapor Alın')}
+            </p>
+          </div>
         </div>
         <div className="flex shrink-0 rounded-xl border border-elegant-gray-200 bg-elegant-gray-50 p-1 dark:border-elegant-gray-700 dark:bg-elegant-black/50">
           {(
@@ -63,7 +69,7 @@ export function ReportPeriodFilters({
               className={cn(
                 'rounded-lg px-4 py-2 text-sm font-semibold transition-colors',
                 periodMode === mode
-                  ? 'bg-navy text-white shadow-sm dark:bg-elegant-gray-800 dark:text-white'
+                  ? 'bg-elegant-black text-white shadow-sm dark:bg-elegant-gray-800 dark:text-white'
                   : 'text-elegant-gray-500 hover:text-elegant-black dark:hover:text-white'
               )}
             >

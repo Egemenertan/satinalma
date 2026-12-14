@@ -1,11 +1,12 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { Suspense, useState, useEffect } from 'react'
 import useSWR from 'swr'
 import { Button } from '@/components/ui/button'
 import { useRouter } from 'next/navigation'
 import PurchaseRequestsTable from '@/components/PurchaseRequestsTable'
 import { SlidingSegmentTabs } from '@/components/SlidingSegmentTabs'
+import { Loading } from '@/components/ui/loading'
 
 import { Plus, AlertTriangle } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
@@ -19,6 +20,11 @@ import {
 import { excludeSoftDeletedRequests } from '@/lib/softDeletePurchaseRequest'
 import { fetchLateDeliveryRequestIds } from '@/lib/order-delivery'
 import { useCurrentProfile } from '@/lib/auth/current-profile'
+import {
+  isReturningFromRequestCreate,
+  readRequestsNavigationState,
+  writeRequestsNavigationState,
+} from '@/lib/request-list-navigation-state'
 
 const loadSessionUser = async (supabase: ReturnType<typeof createClient>) => {
   const { data: { session } } = await supabase.auth.getSession()
@@ -142,9 +148,12 @@ const fetchRequestAlerts = async () => {
   }
 }
 
-export default function RequestsPage() {
+function RequestsPage() {
   const router = useRouter()
-  const [requestsListTab, setRequestsListTab] = useState<'main' | 'it'>('main')
+  const [requestsListTab, setRequestsListTab] = useState<'main' | 'it'>(() => {
+    if (isReturningFromRequestCreate()) return 'main'
+    return readRequestsNavigationState()?.listView ?? 'main'
+  })
   const [showUnorderedOnly, setShowUnorderedOnly] = useState(() => {
     // localStorage'dan filtreyi oku
     if (typeof window !== 'undefined') {
@@ -405,7 +414,11 @@ export default function RequestsPage() {
           <SlidingSegmentTabs
             ariaLabel="Talep görünümü"
             value={requestsListTab}
-            onChange={(tab) => setRequestsListTab(tab === 'it' ? 'it' : 'main')}
+            onChange={(tab) => {
+              const nextTab = tab === 'it' ? 'it' : 'main'
+              setRequestsListTab(nextTab)
+              writeRequestsNavigationState({ listView: nextTab, page: 1, scrollY: 0 })
+            }}
             items={[
               { value: 'main', label: 'Talepler' },
               {
@@ -432,5 +445,19 @@ export default function RequestsPage() {
         />
       </div>
     </div>
+  )
+}
+
+export default function RequestsPageEntry() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-16">
+          <Loading size="lg" text="Talepler yükleniyor..." />
+        </div>
+      }
+    >
+      <RequestsPage />
+    </Suspense>
   )
 }
