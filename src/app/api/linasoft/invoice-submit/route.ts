@@ -151,6 +151,13 @@ export async function POST(request: Request) {
     return fail('Toplam tutar uyuşmuyor. Satırları kontrol edip tekrar deneyin.')
   }
 
+  // Test aşamasında kazara büyük kayıt atılmasın diye isteğe bağlı üst sınır
+  // (fatura para biriminde). Tanımlı değilse sınır uygulanmaz.
+  const maxTotal = Number(process.env.LINASOFT_INVOICE_MAX_TOTAL)
+  if (Number.isFinite(maxTotal) && maxTotal > 0 && recomputedTotal > maxTotal) {
+    return fail(`Test sınırı: fatura toplamı en fazla ${maxTotal} olabilir (bu fatura ${recomputedTotal}).`)
+  }
+
   const note = aciklama.replace(/^proje:\s*[^·]*·?\s*/i, '').trim()
   const projeAciklama = `Proje: ${projeAdi}${note ? ` · ${note}` : ''}`.slice(0, 200)
 
