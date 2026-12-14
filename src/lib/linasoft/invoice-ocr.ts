@@ -2,7 +2,7 @@ import 'server-only'
 
 import Anthropic from '@anthropic-ai/sdk'
 import sharp from 'sharp'
-import { getAnthropicClient, getAnthropicExtractionModel } from '@/lib/ai/anthropicClient'
+import { getAnthropicClient, getAnthropicExtractionModel, getAnthropicModel } from '@/lib/ai/anthropicClient'
 import { resolveInvoiceCurrency, type InvoiceCurrencyCode } from '@/lib/linasoft/invoice-currency'
 import { invoiceGrandTotal, printedLineAmountOk } from '@/lib/linasoft/invoice-math'
 
@@ -344,6 +344,83 @@ function totalsOk(invoice: ScannedInvoice): boolean {
   return Math.abs(exclusive - grand) <= 0.5 || Math.abs(inclusive - grand) <= 0.5
 }
 
+/** Tek geçişte güçlü modele gidecek en fazla satır sayısı; fazlası genelde kötü fotoğraf demektir. */
+const MAX_REREAD_LINES = 12
+
+const REREAD_TOOL: Anthropic.Tool = {
+  name: 'reread_lines',
+  description: 'Yalnızca istenen satır numaralarını fotoğraftan yeniden okur.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      rows: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { lineNumber: { type: 'integer', description: 'İstenen 1 tabanlı satır numarası.' }, ...LINE_PROPERTIES },
+          required: ['lineNumber', ...LINE_REQUIRED],
+        },
+      },
+    },
+    required: ['rows'],
+  },
+}
+
+/**
+ * İlk (ucuz) okumada tutmayan satırları güçlü modelle yeniden okur. Yalnızca o
+ * satırlar istenir ve geri döner; tüm fatura ikinci kez okunmaz. Yeni okuma
+ * ancak satır kontrolünden geçerse kabul edilir.
+ */
+async function rereadLines(
+  client: Anthropic,
+  model: string,
+  image: { data: string; mediaType: InvoiceScanMediaType },
+  invoice: ScannedInvoice,
+  indexes: number[]
+): Promise<number[]> {
+  try {
+    const listing = indexes
+      .map((index) => {
+        const line = invoice.lines[index]
+        return `${index + 1}. satır — ilk okuma: kod=${line.productCode} | ${line.description} | miktar=${line.quantity} | b.fiyat=${line.unitPrice} | isk=${line.discounts.join('+') || '-'} | kdv%=${line.vatRate} | tutar=${line.lineTotal}`
+      })
+      .join('\n')
+    const stream = client.messages.stream({
+      model,
+      max_tokens: 1500,
+      tools: [REREAD_TOOL],
+      tool_choice: { type: 'tool', name: REREAD_TOOL.name },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } },
+            {
+              type: 'text',
+              text: `${INSTRUCTIONS}\n\nAşağıdaki satırlar ilk okumada tutmadı. Yalnızca bu satırları, fotoğraftaki yukarıdan aşağıya sıraya göre (ürün satırı 1, 2, 3…) yeniden oku. İlk okumaya güvenme; rakamları hücrelerden tekrar al.\n${listing}`,
+            },
+          ],
+        },
+      ],
+    })
+    const message = await stream.finalMessage()
+    const raw = getToolInput<{ rows?: Array<Record<string, unknown>> }>(message, REREAD_TOOL.name)
+    const fixed: number[] = []
+    for (const row of raw.rows ?? []) {
+      const index = Number(row.lineNumber) - 1
+      if (!indexes.includes(index)) continue
+      const candidate = normalizeInvoice({ lines: [row] }).lines[0]
+      if (candidate && lineProblem(candidate, true) === null) {
+        invoice.lines[index] = candidate
+        fixed.push(index)
+      }
+    }
+    return fixed
+  } catch {
+    return []
+  }
+}
+
 async function askInvoice(
   client: Anthropic,
   model: string,
@@ -422,12 +499,29 @@ export async function extractInvoiceFromImage(image: {
   const rowsConfirmed = [invoice.totals.gross, invoice.totals.net, invoice.totals.grand].some(
     (value) => value > 0 && Math.abs(round2(invoice.lines.reduce((total, line) => total + line.lineTotal, 0)) - value) <= 0.5
   )
-  const unresolved = invoice.lines.flatMap((line, index) => {
-    const problem = lineProblem(line)
-    if (!problem) return []
-    if (rowsConfirmed && problem.startsWith('miktar × birim fiyat')) return []
-    return [index]
-  })
+  const findUnresolved = () =>
+    invoice.lines.flatMap((line, index) => {
+      const problem = lineProblem(line, corrected.includes(index))
+      if (!problem) return []
+      if (rowsConfirmed && problem.startsWith('miktar × birim fiyat')) return []
+      return [index]
+    })
+  const corrected: number[] = []
+  const models = [first.model]
+  let unresolved = findUnresolved()
+  if (unresolved.length > 0 && unresolved.length <= MAX_REREAD_LINES) {
+    const strong = getAnthropicModel()
+    if (strong !== reader) {
+      const readImage = turnedRead ? { data: await rotateClockwise(prepared.data, rotation as 90 | 180 | 270), mediaType: 'image/jpeg' as const } : prepared
+      const fixed = await rereadLines(client, strong, readImage, invoice, unresolved)
+      if (fixed.length > 0) {
+        corrected.push(...fixed)
+        models.push(strong)
+        invoice.warnings = [...invoice.warnings, `Satır ${fixed.map((index) => index + 1).join(', ')} güçlü modelle yeniden okundu.`]
+        unresolved = findUnresolved()
+      }
+    }
+  }
   if (!totalsOk(invoice)) {
     invoice.warnings = [...invoice.warnings, 'Satırların toplamı faturadaki toplamla tutmuyor; eksik ya da fazla satır olabilir.']
   }
@@ -435,5 +529,5 @@ export async function extractInvoiceFromImage(image: {
     invoice.warnings = [...invoice.warnings, `Satır ${index + 1} doğrulanamadı; elle kontrol edin.`]
   }
 
-  return { invoice, models: [first.model], corrected: [], unresolved, ms: Date.now() - started }
+  return { invoice, models, corrected, unresolved, ms: Date.now() - started }
 }
