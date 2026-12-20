@@ -90,7 +90,7 @@ const body = {
         vadeTarihi: today,
         aciklama: 'TEST FATURA - API denemesi (iptal edilecek)',
         paraCinsiId: Number(args.para || 1),
-        evrakSeri: '',
+        evrakSeri: String(args.seri || process.env.LINASOFT_INVOICE_EVRAK_SERI || 'A').slice(0, 1),
         evrakNo: 0,
       },
       faturaHareket: [
