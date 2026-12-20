@@ -9,6 +9,8 @@ export const maxDuration = 30
 const DEFAULT_FIRMA_ID = 1
 /** Linasoft'ta Alış Fatura türü (sondada doğrulanmıştır; 2 = Satış Fatura, burada kullanılmaz). */
 const FATURA_TURU_ALIS = 1
+/** Linasoft evrak serisi tek karakter ister; LINASOFT_INVOICE_EVRAK_SERI ile değiştirilir. */
+const DEFAULT_EVRAK_SERI = 'A'
 const MAX_LINES = 60
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
@@ -151,6 +153,12 @@ export async function POST(request: Request) {
     return fail('Toplam tutar uyuşmuyor. Satırları kontrol edip tekrar deneyin.')
   }
 
+  // Linasoft evrak serisini zorunlu tutuyor ve tek karakter istiyor.
+  const evrakSeri = String(draft.evrakSeri || process.env.LINASOFT_INVOICE_EVRAK_SERI || DEFAULT_EVRAK_SERI)
+    .trim()
+    .slice(0, 1)
+    .toLocaleUpperCase('tr-TR')
+
   const note = aciklama.replace(/^proje:\s*[^·]*·?\s*/i, '').trim()
   const projeAciklama = `Proje: ${projeAdi}${note ? ` · ${note}` : ''}`.slice(0, 200)
 
@@ -166,7 +174,7 @@ export async function POST(request: Request) {
     faturaTarihi: `${faturaTarihi}T00:00:00`,
     vadeTarihi: `${vadeTarihi}T00:00:00`,
     aciklama: projeAciklama,
-    evrakSeri: String(draft.evrakSeri || '').trim().slice(0, 10),
+    evrakSeri: evrakSeri,
     evrakNo: Number(draft.evrakNo) || 0,
     lines: normalizedLines.map((line) => ({
       stokId: line.stokId,
