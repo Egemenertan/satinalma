@@ -3781,7 +3781,7 @@ DOVEC GROUP
                   .eq('material_item', material.item_name)
                   .eq('material_class', materialData.material_class || 'Genel')
                   .eq('material_group', materialData.material_group || 'Diğer')
-                  .single()
+                  .maybeSingle()
 
                 if (!existingAssignment) {
                   // Yeni atama oluştur
@@ -3792,9 +3792,13 @@ DOVEC GROUP
                     material_group: materialData.material_group || 'Diğer'
                   }
 
-                  await supabase
+                  const { error: insertError } = await supabase
                     .from('supplier_materials')
                     .insert(insertData)
+
+                  if (insertError) {
+                    throw insertError
+                  }
                 }
               }
 

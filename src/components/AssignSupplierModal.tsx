@@ -27,10 +27,10 @@ const supabase = createClient()
 interface Supplier {
   id: string
   name: string
-  contact_person: string
-  email: string
-  phone: string
-  address: string
+  contact_person: string | null
+  email: string | null
+  phone: string | null
+  address: string | null
   is_approved: boolean
   rating: number
 }
@@ -103,10 +103,10 @@ export default function AssignSupplierModal({
     
     const query = searchQuery.toLowerCase()
     return (
-      supplier.name.toLowerCase().includes(query) ||
-      supplier.contact_person.toLowerCase().includes(query) ||
-      supplier.email.toLowerCase().includes(query) ||
-      supplier.phone.includes(query)
+      (supplier.name ?? '').toLowerCase().includes(query) ||
+      (supplier.contact_person ?? '').toLowerCase().includes(query) ||
+      (supplier.email ?? '').toLowerCase().includes(query) ||
+      (supplier.phone ?? '').toLowerCase().includes(query)
     )
   })
 
@@ -343,7 +343,7 @@ export default function AssignSupplierModal({
         .eq('material_class', queryMaterialClass)
         .eq('material_group', queryMaterialGroup)
       
-      const { data: existingAssignment } = await existingQuery.single()
+      const { data: existingAssignment } = await existingQuery.maybeSingle()
 
       if (existingAssignment) {
         showToast(`${supplierName} zaten bu ürün için kayıtlı.`, 'info')
@@ -422,7 +422,7 @@ export default function AssignSupplierModal({
             .eq('material_item', material.item_name)
             .eq('material_class', material.material_class || 'Genel')
             .eq('material_group', material.material_group || 'Diğer')
-            .single()
+            .maybeSingle()
 
           if (existingAssignment) {
             console.log(`⚠️ ${material.item_name} zaten bu tedarikçiye atanmış, atlanıyor`)
@@ -916,8 +916,8 @@ export default function AssignSupplierModal({
               onClick={() => {
                 // Malzeme bilgisini URL parametresi olarak ekle
                 const params = new URLSearchParams({
-                  preselectedItem: itemName,
-                  unit: itemUnit
+                  preselectedItem: itemName || '',
+                  unit: itemUnit || 'adet'
                 })
                 router.push(`/dashboard/suppliers/create?${params.toString()}`)
               }}
