@@ -19,6 +19,10 @@ import {
 } from '@/lib/it-workflow'
 import { excludeSoftDeletedRequests } from '@/lib/softDeletePurchaseRequest'
 import { fetchLateDeliveryRequestIds } from '@/lib/order-delivery'
+import {
+  excludeRequestedByUsers,
+  fetchSantiyeDepoSiparisUserIds,
+} from '@/lib/request-list-scope'
 import { useCurrentProfile } from '@/lib/auth/current-profile'
 import {
   isReturningFromRequestCreate,
@@ -95,6 +99,7 @@ const fetchRequestAlerts = async () => {
       try {
         const baseStatuses = ['satın almaya gönderildi', 'sipariş verildi', 'teklif bekliyor', 'onaylandı', 'eksik malzemeler talep edildi', 'kısmen teslim alındı', 'teslim alındı', 'iade var', 'iade nedeniyle sipariş', 'ordered']
         const userSiteIds = Array.isArray(profile.site_id) ? profile.site_id : (profile.site_id ? [profile.site_id] : [])
+        const excludedRequesterIds = await fetchSantiyeDepoSiparisUserIds(supabase)
         let idQuery = excludeSoftDeletedRequests(
           supabase.from('purchase_requests').select('id')
         )
@@ -106,6 +111,7 @@ const fetchRequestAlerts = async () => {
         } else {
           idQuery = idQuery.eq('requested_by', user.id)
         }
+        idQuery = excludeRequestedByUsers(idQuery, excludedRequesterIds)
         const { data: idRows, error: idError } = await idQuery
         if (!idError && idRows?.length) {
           const { data: unorderedData } = await supabase.rpc('get_unordered_materials_count', {

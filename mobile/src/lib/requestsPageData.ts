@@ -6,6 +6,8 @@ import { GMO_SITE_ID } from './constants'
 import { canSeeItWorkflowTab, isItWorkflowElevatedRole, isPazarlamaDepartment, IT_STATUS_INCELEMEDE, IT_STATUS_ONAYLANDI } from './it-workflow'
 import { resolveProfileSiteIds } from './profileSiteIds'
 import {
+  excludeRequestedByUsers,
+  fetchSantiyeDepoSiparisUserIds,
   shouldApplyProfileDepartmentFilter,
   siteManagerRequestOrFilter,
 } from './request-list-scope'
@@ -144,7 +146,8 @@ async function fetchMonthlyBucket(
   profile: ProfileRow,
   wmItScopedIds: string[] | undefined,
   profileSiteIds: string[],
-  monthsBack: number
+  monthsBack: number,
+  excludedPurchasingRequesterIds: string[] = []
 ): Promise<MonthlyDatum> {
   const monthStart = new Date()
   monthStart.setMonth(monthStart.getMonth() - monthsBack)
@@ -160,7 +163,7 @@ async function fetchMonthlyBucket(
     .gte('created_at', monthStart.toISOString())
     .lt('created_at', monthEnd.toISOString())
 
-  if (profile.role === 'site_personnel') {
+  if (profile.role === 'site_personnel' || profile.role === 'santiye_depo_siparis') {
     monthQuery = monthQuery.eq('requested_by', userId)
   } else if (profile.role === 'department_head') {
     const userDepartment = profile.department || 'Genel'
@@ -174,6 +177,7 @@ async function fetchMonthlyBucket(
     } else {
       monthQuery = monthQuery.eq('requested_by', userId)
     }
+    monthQuery = excludeRequestedByUsers(monthQuery, excludedPurchasingRequesterIds)
   } else if (profile.role === 'warehouse_manager') {
     monthQuery = monthQuery.neq('status', 'departman_onayı_bekliyor')
   } else if (profile.role === 'santiye_depo') {
@@ -310,12 +314,16 @@ export async function fetchRequestsPageData(
 
   const profileSiteIds = resolveProfileSiteIds(profile)
   const siteIdParam = profileSiteIds.length > 0 ? profileSiteIds : undefined
+  const excludedPurchasingRequesterIds =
+    profile.role === 'purchasing_officer'
+      ? await fetchSantiyeDepoSiparisUserIds(supabase)
+      : []
 
   let statsQuery = excludeSoftDeletedRequests(
     supabase.from('purchase_requests').select('status, urgency_level, id, site_id', { count: 'exact' })
   )
 
-  if (profile.role === 'site_personnel') {
+  if (profile.role === 'site_personnel' || profile.role === 'santiye_depo_siparis') {
     statsQuery = statsQuery.eq('requested_by', userId)
   } else if (profile.role === 'department_head') {
     const userDepartment = profile.department || 'Genel'
@@ -329,6 +337,7 @@ export async function fetchRequestsPageData(
     } else {
       statsQuery = statsQuery.eq('requested_by', userId)
     }
+    statsQuery = excludeRequestedByUsers(statsQuery, excludedPurchasingRequesterIds)
   } else if (profile.role === 'warehouse_manager') {
     statsQuery = statsQuery.neq('status', 'departman_onayı_bekliyor')
   } else if (profile.role === 'santiye_depo') {
@@ -366,7 +375,7 @@ export async function fetchRequestsPageData(
   }
 
   const monthlyPromises = Array.from({ length: 6 }, (_, li) =>
-    fetchMonthlyBucket(supabase, userId, profile, wmItScopedIds, profileSiteIds, 5 - li)
+    fetchMonthlyBucket(supabase, userId, profile, wmItScopedIds, profileSiteIds, 5 - li, excludedPurchasingRequesterIds)
   )
 
   const [

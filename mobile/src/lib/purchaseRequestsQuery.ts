@@ -8,6 +8,8 @@ import {
 } from './it-workflow'
 import { resolveProfileSiteIds } from './profileSiteIds'
 import {
+  excludeRequestedByUsers,
+  fetchSantiyeDepoSiparisUserIds,
   shouldApplyProfileDepartmentFilter,
   siteManagerRequestOrFilter,
 } from './request-list-scope'
@@ -158,6 +160,11 @@ export async function fetchPurchaseRequestsPage(
     if (!mergedRequestIdFilter.length) return { requests: [], totalCount: 0 }
   }
 
+  const excludedPurchasingRequesterIds =
+    effectiveRole === 'purchasing_officer'
+      ? await fetchSantiyeDepoSiparisUserIds(supabase)
+      : []
+
   let unorderedRequestIds: string[] | null = null
   if (unorderedOnly && effectiveRole === 'purchasing_officer') {
     try {
@@ -172,6 +179,7 @@ export async function fetchPurchaseRequestsPage(
       } else {
         tempQuery = tempQuery.eq('requested_by', userId)
       }
+      tempQuery = excludeRequestedByUsers(tempQuery, excludedPurchasingRequesterIds)
       if (userDepartmentEarly) tempQuery = tempQuery.eq('department', userDepartmentEarly)
       const { data: allRequests } = await tempQuery
       if (allRequests?.length) {
@@ -250,7 +258,7 @@ export async function fetchPurchaseRequestsPage(
     supabase.from('purchase_requests').select('id', { count: 'exact', head: true })
   )
 
-  countQuery = applyRoleScope(countQuery, effectiveRole, userId, profile)
+  countQuery = applyRoleScope(countQuery, effectiveRole, userId, profile, excludedPurchasingRequesterIds)
 
   const userDepartment = userDepartmentEarly
   if (userDepartment) countQuery = countQuery.eq('department', userDepartment)
@@ -279,7 +287,7 @@ export async function fetchPurchaseRequestsPage(
     .range(from, to)
     .order('created_at', { ascending: false })
 
-  dataQuery = applyRoleScope(dataQuery, effectiveRole, userId, profile)
+  dataQuery = applyRoleScope(dataQuery, effectiveRole, userId, profile, excludedPurchasingRequesterIds)
   if (userDepartment) dataQuery = dataQuery.eq('department', userDepartment)
   if (listView === 'main' && !isItWorkflowElevatedRole(effectiveRole)) {
     dataQuery = dataQuery.or(
@@ -405,7 +413,13 @@ function deptFilter(role: string, profile: ProfileRow, isItWM: boolean): string 
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function applyRoleScope(query: any, effectiveRole: string, userId: string, profile: ProfileRow): any {
+function applyRoleScope(
+  query: any,
+  effectiveRole: string,
+  userId: string,
+  profile: ProfileRow,
+  excludedPurchasingRequesterIds: string[] = []
+): any {
   const userSiteIds = resolveProfileSiteIds(profile)
 
   if (isItWorkflowElevatedRole(effectiveRole)) {
@@ -413,14 +427,15 @@ function applyRoleScope(query: any, effectiveRole: string, userId: string, profi
   }
 
   if (effectiveRole === 'purchasing_officer') {
-    if (userSiteIds.length > 0) {
-      return query.or(
-        `and(site_id.in.(${userSiteIds.join(',')}),status.in.(${BASE_STATUSES_PURCHASING.join(',')})),` +
-          `and(site_id.eq.${SPECIAL_SITE_ID},status.in.(kısmen gönderildi,depoda mevcut değil)),` +
-          `requested_by.eq.${userId}`
-      )
-    }
-    return query.eq('requested_by', userId)
+    const scoped =
+      userSiteIds.length > 0
+        ? query.or(
+            `and(site_id.in.(${userSiteIds.join(',')}),status.in.(${BASE_STATUSES_PURCHASING.join(',')})),` +
+              `and(site_id.eq.${SPECIAL_SITE_ID},status.in.(kısmen gönderildi,depoda mevcut değil)),` +
+              `requested_by.eq.${userId}`
+          )
+        : query.eq('requested_by', userId)
+    return excludeRequestedByUsers(scoped, excludedPurchasingRequesterIds)
   }
   if (effectiveRole === 'site_personnel' || effectiveRole === 'santiye_depo_siparis') {
     return query.eq('requested_by', userId)

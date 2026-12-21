@@ -1,3 +1,8 @@
+import {
+  excludeRequestedByUsers,
+  fetchSantiyeDepoSiparisUserIds,
+} from '@/lib/request-list-scope'
+
 export type OrderDeliverySlice = {
   purchase_request_id?: string
   delivery_date?: string | null
@@ -81,6 +86,7 @@ export async function fetchLateDeliveryRequestIds(
   siteId: string | string[] | null | undefined
 ): Promise<string[]> {
   const userSiteIds = Array.isArray(siteId) ? siteId : siteId ? [siteId] : []
+  const excludedRequesterIds = await fetchSantiyeDepoSiparisUserIds(supabase)
   const requestIds: string[] = []
   const pageSize = 500
 
@@ -96,6 +102,8 @@ export async function fetchLateDeliveryRequestIds(
     } else {
       query = query.eq('requested_by', userId)
     }
+
+    query = excludeRequestedByUsers(query, excludedRequesterIds)
 
     const { data, error } = await query.range(from, from + pageSize - 1)
     if (error || !data?.length) break

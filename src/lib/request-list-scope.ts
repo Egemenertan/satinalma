@@ -53,3 +53,36 @@ export function siteManagerRequestOrFilter(
 
   return parts.join(',')
 }
+
+type ProfilesRoleQueryClient = {
+  from: (table: string) => any
+}
+
+/**
+ * Satın alma sorumlusuna (purchasing_officer) görünmemesi gereken
+ * santiye_depo_siparis rolündeki kullanıcı ID'lerini döndürür.
+ */
+export async function fetchSantiyeDepoSiparisUserIds(
+  supabase: ProfilesRoleQueryClient
+): Promise<string[]> {
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('role', 'santiye_depo_siparis')
+    if (error || !data) return []
+    return data
+      .map((row: { id?: string | null }) => row.id)
+      .filter((id: string | null | undefined): id is string => Boolean(id))
+  } catch {
+    return []
+  }
+}
+
+export function excludeRequestedByUsers<T extends { not: (col: string, op: string, val: string) => T }>(
+  query: T,
+  excludedUserIds: string[]
+): T {
+  if (!excludedUserIds.length) return query
+  return query.not('requested_by', 'in', `(${excludedUserIds.join(',')})`)
+}

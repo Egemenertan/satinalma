@@ -112,6 +112,7 @@ export function useOfferData(requestId: string) {
         // Items artık data içinde geliyor, ayrı sorguya gerek yok
         const items = data.purchase_request_items || []
 
+        let viewerRole: string | null = null
         const { data: { user: viewer } } = await supabase.auth.getUser()
         if (viewer) {
           const { data: viewerProfile } = await supabase
@@ -119,6 +120,8 @@ export function useOfferData(requestId: string) {
             .select('role, department')
             .eq('id', viewer.id)
             .single()
+
+          viewerRole = viewerProfile?.role ?? null
 
           const itWmRestricted =
             viewerProfile?.role === 'warehouse_manager' &&
@@ -136,9 +139,15 @@ export function useOfferData(requestId: string) {
           // Önce profiles tablosundan dene
           const { data: profileData, error: profileError } = await supabase
             .from('profiles')
-            .select('full_name, email')
+            .select('full_name, email, role')
             .eq('id', data.requested_by)
             .single()
+
+          if (viewerRole === 'purchasing_officer' && profileData?.role === 'santiye_depo_siparis') {
+            setError('Bu talebi görüntüleme yetkiniz bulunmuyor.')
+            setRequest(null)
+            return null
+          }
 
           if (!profileError && profileData) {
             // Eğer full_name boş ise email'den isim oluşturmaya çalış

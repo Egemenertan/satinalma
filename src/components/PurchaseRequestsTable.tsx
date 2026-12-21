@@ -37,6 +37,8 @@ import {
 import { purchaseRequestHasItMaterialClass, routeItClassAwayFromPurchasing } from '@/lib/it-class-routing'
 import { isSentToPurchasingStatus } from '@/lib/request-process'
 import {
+  excludeRequestedByUsers,
+  fetchSantiyeDepoSiparisUserIds,
   shouldApplyProfileDepartmentFilter,
   siteManagerRequestOrFilter,
 } from '@/lib/request-list-scope'
@@ -406,6 +408,11 @@ const fetchPurchaseRequests = async (
 
   const isItWarehouseManager =
     effectiveRole === 'warehouse_manager' && isProfileDepartmentIt(profile?.department)
+
+  const excludedPurchasingRequesterIds =
+    effectiveRole === 'purchasing_officer'
+      ? await fetchSantiyeDepoSiparisUserIds(supabase)
+      : []
   
   // Özel site ID'si için ek statuslar
   const SPECIAL_SITE_ID = '18e8e316-1291-429d-a591-5cec97d235b7'
@@ -452,6 +459,7 @@ const fetchPurchaseRequests = async (
         // Site ID'si yoksa sadece kendi oluşturduğu talepleri göster
         tempQuery = tempQuery.eq('requested_by', user.id)
       }
+      tempQuery = excludeRequestedByUsers(tempQuery, excludedPurchasingRequesterIds)
 
       // Departman filtresi
       if (userDepartment) {
@@ -695,6 +703,7 @@ const fetchPurchaseRequests = async (
       // Site ID'si yoksa sadece kendi oluşturduğu talepleri göster
       countQuery = countQuery.eq('requested_by', user.id)
     }
+    countQuery = excludeRequestedByUsers(countQuery, excludedPurchasingRequesterIds)
   } else if (effectiveRole === 'site_personnel' || effectiveRole === 'santiye_depo_siparis') {
     // Site personnel ve şantiye depo (sipariş) sadece kendi oluşturduğu talepleri görebilir
     countQuery = countQuery.eq('requested_by', user.id)
@@ -820,6 +829,7 @@ const fetchPurchaseRequests = async (
       // Site ID'si yoksa sadece kendi oluşturduğu talepleri göster
       requestsQuery = requestsQuery.eq('requested_by', user.id)
     }
+    requestsQuery = excludeRequestedByUsers(requestsQuery, excludedPurchasingRequesterIds)
   } else if (effectiveRole === 'site_personnel' || effectiveRole === 'santiye_depo_siparis') {
     // Site personnel ve şantiye depo (sipariş) sadece kendi oluşturduğu talepleri görebilir
     requestsQuery = requestsQuery.eq('requested_by', user.id)
