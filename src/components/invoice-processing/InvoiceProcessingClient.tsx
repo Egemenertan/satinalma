@@ -11,6 +11,7 @@ import { createClient } from '@/lib/supabase/client'
 import { uploadableInvoiceImage } from '@/lib/invoiceUpload/shrink'
 import { InvoicePhoneLink } from './InvoicePhoneLink'
 import { resolveInvoiceCurrency } from '@/lib/linasoft/invoice-currency'
+import { parseInvoiceDocNo } from '@/lib/linasoft/invoice-doc-no'
 import { invoiceStatement, type PriceBasis } from '@/lib/linasoft/invoice-math'
 import { InvoiceHistoryDialog } from './InvoiceHistoryDialog'
 import { InvoiceReviewForm, type InvoiceHeaderState } from './InvoiceReviewForm'
@@ -89,6 +90,8 @@ export function InvoiceProcessingClient() {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submittedFisNo, setSubmittedFisNo] = useState<number | null>(null)
+  const [submittedCreatedStocks, setSubmittedCreatedStocks] = useState<number>(0)
+  const [isDragging, setIsDragging] = useState(false)
   const [priceBasis, setPriceBasis] = useState<PriceBasis>('exclusive')
   const [scanId, setScanId] = useState<string | null>(null)
   const [remoteScanning, setRemoteScanning] = useState(false)
@@ -122,6 +125,7 @@ export function InvoiceProcessingClient() {
     setLines([])
     setSubmitError(null)
     setSubmittedFisNo(null)
+    setSubmittedCreatedStocks(0)
     setPriceBasis('exclusive')
     setScanId(null)
     setRemoteScanning(false)
@@ -179,6 +183,14 @@ export function InvoiceProcessingClient() {
     event.target.value = ''
   }
 
+  const onDropFile = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setIsDragging(false)
+    if (scanning || remoteScanning) return
+    const file = event.dataTransfer.files?.[0]
+    if (file && file.type.startsWith('image/')) void handleFile(file)
+  }
+
   const openRemoteScan = useCallback(async (id: string) => {
     const [detail, metaResponse] = await Promise.all([
       fetchJson<{ scan: { id: string; price_basis: PriceBasis; snapshot: { matched?: MatchedInvoice; models?: string[] } | null } }>(
@@ -217,6 +229,7 @@ export function InvoiceProcessingClient() {
     })
     setSubmitError(null)
     setSubmittedFisNo(null)
+    setSubmittedCreatedStocks(0)
     setRemoteScanning(false)
     setIncomingScanId(null)
   }, [])
@@ -291,7 +304,10 @@ export function InvoiceProcessingClient() {
         return {
           stokId: line.stokId,
           stokAdi: line.productName || line.stokAdi,
+          scannedDescription: line.scanned.description,
+          productCode: line.scanned.productCode,
           stokBirimId: line.stokBirimId,
+          birimAdi: line.birimAdi,
           miktar: line.quantity,
           fiyat: line.unitPrice,
           discounts: line.discount > 0 ? [line.discount] : [],
@@ -320,7 +336,8 @@ export function InvoiceProcessingClient() {
         })
       const expectedTotal = invoiceStatement(amountInputs, priceBasis, linesUntouched ? printed : undefined).grand
 
-      const result = await fetchJson<{ ok: true; fisNo: number | null }>('/api/linasoft/invoice-submit', {
+      const parsedDocNo = parseInvoiceDocNo(header.invoiceNo)
+      const result = await fetchJson<{ ok: true; fisNo: number | null; createdStockCount?: number }>('/api/linasoft/invoice-submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -334,7 +351,9 @@ export function InvoiceProcessingClient() {
           faturaTarihi: header.invoiceDate,
           vadeTarihi: header.dueDate || header.invoiceDate,
           aciklama: header.aciklama || header.printedSupplierName || scanResult.matched.invoice.invoiceNo,
-          evrakNo: 0,
+          invoiceNo: header.invoiceNo,
+          evrakSeri: parsedDocNo.evrakSeri,
+          evrakNo: parsedDocNo.evrakNo ?? 0,
           lines: payloadLines,
           expectedTotal,
           printedTotals: linesUntouched ? printed : undefined,
@@ -343,8 +362,15 @@ export function InvoiceProcessingClient() {
         }),
       })
 
+      const createdCount = result.createdStockCount || 0
       setSubmittedFisNo(result.fisNo)
-      showToast('Fatura Linasoft\'a gönderildi.', 'success')
+      setSubmittedCreatedStocks(createdCount)
+      showToast(
+        createdCount > 0
+          ? `Fatura Linasoft'a gönderildi (${createdCount} yeni stok kartı oluşturuldu).`
+          : 'Fatura Linasoft\'a gönderildi.',
+        'success'
+      )
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Linasoft\'a gönderilemedi.')
     } finally {
@@ -358,21 +384,47 @@ export function InvoiceProcessingClient() {
     return <div className={`${panelClass} text-center text-sm text-neutral-500`}>Bu sayfaya erişim yetkiniz yok.</div>
   }
 
+  const currentStep = submittedFisNo !== null ? 3 : scanResult ? 2 : 1
+
   return (
-    <div className="w-full space-y-8">
-      <div className="flex items-end justify-between gap-4">
+    <div className="w-full space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] font-semibold tracking-tight text-neutral-950">Fatura İşleme</h1>
-          <p className="mt-1 max-w-xl text-sm leading-relaxed text-neutral-500">
-            Fotoğrafı yükleyin. Ürün ve tedarikçi adı faturadaki gibi gelir, en yakın cari seçili olur.
+          <h1 className="text-2xl font-semibold tracking-tight text-neutral-950">Fatura İşleme</h1>
+          <p className="mt-1 max-w-xl text-sm text-neutral-500">
+            Alış faturasını okutun, kalemleri doğrulayın ve doğrudan Linasoft&apos;a aktarın.
           </p>
         </div>
-        <InvoiceHistoryDialog
-          onOpen={async (id) => {
-            ownScanRef.current = id
-            await openRemoteScan(id)
-          }}
-        />
+        <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-1.5 rounded-xl border border-neutral-200/80 bg-white px-3 py-1.5 text-xs sm:flex">
+            {[
+              { step: 1, label: 'Yükle' },
+              { step: 2, label: 'Kontrol et' },
+              { step: 3, label: 'Gönderildi' },
+            ].map((item, idx) => (
+              <span key={item.step} className="inline-flex items-center gap-1.5">
+                {idx > 0 && <span className="text-neutral-300">/</span>}
+                <span
+                  className={
+                    currentStep === item.step
+                      ? 'font-medium text-emerald-700'
+                      : currentStep > item.step
+                        ? 'text-neutral-600'
+                        : 'text-neutral-400'
+                  }
+                >
+                  {item.step}. {item.label}
+                </span>
+              </span>
+            ))}
+          </div>
+          <InvoiceHistoryDialog
+            onOpen={async (id) => {
+              ownScanRef.current = id
+              await openRemoteScan(id)
+            }}
+          />
+        </div>
       </div>
       {incomingScanId && (
         <div className="flex items-center justify-between gap-3 rounded-2xl bg-neutral-950 px-4 py-3 text-sm text-white">
@@ -384,31 +436,43 @@ export function InvoiceProcessingClient() {
       )}
 
       {!scanResult && (
-        <div className={`${panelClass} py-16`}>
+        <div
+          onDragOver={(event) => {
+            event.preventDefault()
+            if (!isDragging) setIsDragging(true)
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={onDropFile}
+          className={`${panelClass} py-14 transition-colors ${
+            isDragging ? 'border-emerald-500 bg-emerald-50/40 ring-2 ring-emerald-500/20' : ''
+          }`}
+        >
           <div className="flex flex-col items-center justify-center text-center">
             {scanning || remoteScanning ? (
               <>
-                <Loader2 className="h-8 w-8 animate-spin text-neutral-950" />
-                <p className="mt-5 text-base font-medium text-neutral-950">
-                  {remoteScanning ? 'Telefondaki fatura okunuyor' : 'Fatura okunuyor'}
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50">
+                  <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+                </div>
+                <p className="mt-4 text-base font-medium text-neutral-950">
+                  {remoteScanning ? 'Telefondaki fatura okunuyor…' : 'Fatura okunuyor ve eşleştiriliyor…'}
                 </p>
-                <p className="mt-1 text-sm text-neutral-500">Sonuç bu ekrana düşer.</p>
+                <p className="mt-1 text-xs text-neutral-500">Kalemler, cari ve stok kartları otomatik hazırlanıyor.</p>
               </>
             ) : (
               <>
-                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-neutral-100">
-                  <FileImage className="h-6 w-6 text-neutral-950" />
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-100">
+                  <FileImage className="h-5 w-5 text-neutral-700" />
                 </div>
-                <p className="mt-5 text-base font-medium text-neutral-950">Alış faturası fotoğrafı</p>
-                <p className="mt-1 max-w-sm text-sm leading-relaxed text-neutral-500">
-                  Bilgisayardan seçin ya da telefonla çekin. Yan fotoğraf okumadan önce dik çevrilir.
+                <p className="mt-4 text-base font-medium text-neutral-950">Alış faturası fotoğrafı yükleyin</p>
+                <p className="mt-1 max-w-sm text-xs leading-relaxed text-neutral-500">
+                  Fotoğrafı buraya sürükleyip bırakın, bilgisayardan seçin veya kamera ile çekin.
                 </p>
-                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                <div className="mt-5 flex flex-wrap justify-center gap-2.5">
                   <Button onClick={() => fileInputRef.current?.click()} className={`${primaryButtonClass} gap-2`}>
                     <Upload className="h-4 w-4" />
                     Fotoğraf seç
                   </Button>
-                  <Button onClick={() => cameraInputRef.current?.click()} className={`${quietButtonClass} gap-2`}>
+                  <Button onClick={() => cameraInputRef.current?.click()} className={`${quietButtonClass} h-10 gap-2`}>
                     <Camera className="h-4 w-4" />
                     Kamerayla çek
                   </Button>
@@ -474,6 +538,11 @@ export function InvoiceProcessingClient() {
           <p className="mt-5 text-base font-medium text-neutral-950">
             Fatura Linasoft&apos;a gönderildi{submittedFisNo ? ` · fiş ${submittedFisNo}` : ''}
           </p>
+          {submittedCreatedStocks > 0 && (
+            <p className="mt-1 text-sm text-neutral-500">
+              {submittedCreatedStocks} yeni stok kartı Linasoft&apos;ta oluşturuldu.
+            </p>
+          )}
           <Button onClick={reset} className={`${primaryButtonClass} mt-6 gap-2`}>
             <Upload className="h-4 w-4" />
             Yeni fatura işle

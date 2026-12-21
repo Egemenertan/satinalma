@@ -298,6 +298,87 @@ export async function fetchProjeListesi(firmaId: number): Promise<LinasoftProje[
     .sort((a, b) => a.adi.localeCompare(b.adi, 'tr'))
 }
 
+export type StokKayitInput = {
+  firmaId: number
+  adi: string
+  birim1Id: number
+  paraCinsiId: number
+  alisFiyati: number
+  alisKdvId: number
+  satisKdvId?: number
+  /** Linasoft StokTuru (1=HAMMADDE, 2=YARIMAMUL, 4=MAMUL, 5=MALZEME, 6=DEPOZITOLU, 8=YANMAMUL). */
+  stokTuru?: number
+  barkod?: string
+  referansKodu?: string
+  aciklama?: string
+}
+
+export type StokKayitResult = {
+  stokId: number
+  kodu: number
+  adi: string
+  birimId: number
+  birimAdi: string
+}
+
+/**
+ * Linasoft'ta yeni bir stok kartı oluşturur (kalıcıdır).
+ * Alış faturasında eşleşmeyen ürün için fatura kaydından hemen önce kullanılır.
+ */
+export async function createStokKayit(input: StokKayitInput): Promise<StokKayitResult> {
+  const adi = input.adi.trim().slice(0, 120)
+  if (!adi) throw new Error('Stok kartı adı boş olamaz.')
+  const birim1Id = Number(input.birim1Id) || 1
+  const barkod = String(input.barkod || '').trim()
+  const barkodTuru = barkod.length === 8 ? 1 : barkod.length === 13 ? 2 : 11
+  const token = await accessToken()
+  const payload = await linasoftPost<{
+    geriBildirimDto?: { kodu?: number; aciklama?: string; Aciklama?: string }
+    stokKart?: Array<{
+      id?: number
+      kodu?: number
+      adi?: string | null
+      stokBirim1Id?: number
+      stokBirim1Adi?: string | null
+    }> | null
+  }>(
+    '/LinaDisServisApi/Stok/StokKayit',
+    {
+      firmaId: input.firmaId,
+      stokKart: [
+        {
+          adi,
+          referansKodu: String(input.referansKodu || '').trim().slice(0, 40),
+          aciklama: String(input.aciklama || '').trim().slice(0, 150),
+          barkod,
+          barkodTuru,
+          barkodBirimi: 1,
+          stokTuru: input.stokTuru ?? 5,
+          paraCinsiId: input.paraCinsiId,
+          birim1Id,
+          alisFiyati: input.alisFiyati,
+          satisFiyati: 0,
+          alisKdvId: input.alisKdvId,
+          satisKdvId: input.satisKdvId ?? input.alisKdvId,
+        },
+      ],
+    },
+    authHeaders(token)
+  )
+
+  const created = payload.stokKart?.[0]
+  if (!created || !(Number(created.id) > 0)) {
+    throw new Error(feedbackMessage(payload) || `Linasoft stok kartı oluşturulamadı (${adi}).`)
+  }
+  return {
+    stokId: Number(created.id),
+    kodu: Number(created.kodu) || 0,
+    adi: String(created.adi || adi).trim(),
+    birimId: Number(created.stokBirim1Id) || birim1Id,
+    birimAdi: String(created.stokBirim1Adi || '').trim(),
+  }
+}
+
 export type FaturaKayitLine = {
   stokId: number
   stokBirimId: number
@@ -339,6 +420,12 @@ export type FaturaKayitResult = {
  * önce mutlaka kullanıcıya önizleme gösterilip onay alınmalı.
  */
 export async function createFaturaKayit(input: FaturaKayitInput): Promise<FaturaKayitResult> {
+  const evrakSeri = String(input.evrakSeri || process.env.LINASOFT_INVOICE_EVRAK_SERI || 'A').trim()
+  if ([...evrakSeri].length !== 1) throw new Error('Evrak serisi tek karakter olmalıdır.')
+  const evrakNo = Number(input.evrakNo) || 0
+  if (input.faturaTuru === 1 && (!Number.isInteger(evrakNo) || evrakNo <= 0)) {
+    throw new Error('Alış faturasında evrak numarası (evrakNo) sıfırdan büyük olmalıdır.')
+  }
   const token = await accessToken()
   const payload = await linasoftPost<{
     geriBildirimDto?: { aciklama?: string }
@@ -365,8 +452,8 @@ export async function createFaturaKayit(input: FaturaKayitInput): Promise<Fatura
             vadeTarihi: input.vadeTarihi || input.faturaTarihi,
             aciklama: input.aciklama || '',
             paraCinsiId: input.paraCinsiId,
-            evrakSeri: input.evrakSeri || '',
-            evrakNo: input.evrakNo || 0,
+            evrakSeri,
+            evrakNo,
           },
           faturaHareket: input.lines.map((line) => ({
             stokId: line.stokId,

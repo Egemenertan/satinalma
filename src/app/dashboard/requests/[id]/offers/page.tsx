@@ -25,7 +25,7 @@ import DepartmentHeadView from '@/components/offers/DepartmentHeadView'
 import ItWorkflowView from '@/components/offers/ItWorkflowView'
 import RequestActivityTimeline from '@/components/offers/RequestActivityTimeline'
 import { RequestProcessSection } from '@/components/requests/RequestProcessProgress'
-import { IT_WORKFLOW_STATUSES } from '@/lib/it-workflow'
+import { IT_WORKFLOW_STATUSES, departmentsMatch } from '@/lib/it-workflow'
 
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -353,8 +353,24 @@ export default function OffersPage() {
         )
         
       case 'site_manager':
+        // GMO departman onayı: departmanda department_head yoksa onayı
+        // aynı departmanın site_manager'ı verir (yetkiyi DepartmentHeadView kontrol eder).
+        if (
+          request.site_id === GMO_SITE_ID &&
+          request.status === 'departman_onayı_bekliyor' &&
+          departmentsMatch(userDepartment, request.department) &&
+          !!userDepartment?.trim()
+        ) {
+          return (
+            <DepartmentHeadView
+              request={request}
+              onRefresh={refreshData}
+              showToast={showToast}
+            />
+          )
+        }
         return (
-          <SiteManagerView 
+          <SiteManagerView
             {...commonProps}
             currentOrder={currentOrder}
             userDepartment={userDepartment}

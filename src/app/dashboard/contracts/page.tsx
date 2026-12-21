@@ -1,39 +1,73 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Loading } from '@/components/ui/loading'
 import {
-  contractUsageTone,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   formatContractDate,
   formatContractMoney,
-  formatContractQty,
   isContractCurrentlyActive,
+  type ContractDiscipline,
   type ContractOverview,
 } from '@/lib/contracts'
-import { fetchContractInclusionsMap, fetchContractOverviews } from '@/services/contracts.service'
+import {
+  fetchContractFilterSites,
+  fetchContractInclusionsMap,
+  fetchContractOverviews,
+} from '@/services/contracts.service'
 import { fetchSupplierPurchaseHistory } from '@/services/supplier-purchase-history.service'
 import { enrichContractWithHistory } from '@/lib/supplier-purchase-history'
 import { CreateContractWizard } from '@/components/contracts/CreateContractWizard'
-import { contractCategoryLabel, contractPartyLabel } from '@/lib/contract-setup'
+import {
+  CONTRACT_DISCIPLINES,
+  contractCategoryLabel,
+  contractDisciplineLabel,
+  contractPartyLabel,
+  resolveContractDiscipline,
+} from '@/lib/contract-setup'
 import { useToast } from '@/components/ui/toast'
-import { FileText, Plus, Search } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import {
+  ChevronRight,
+  FileText,
+  Plus,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react'
 
 const fetcher = () => fetchContractOverviews()
 
 export default function ContractsPage() {
+  const router = useRouter()
   const { showToast } = useToast()
   const { data, isLoading, error, mutate } = useSWR('supplier_contracts/overview', fetcher, {
     revalidateOnFocus: false,
     dedupingInterval: 30000,
   })
+  const { data: constructionSites = [] } = useSWR(
+    'supplier_contracts/construction_sites',
+    fetchContractFilterSites,
+    {
+      revalidateOnFocus: false,
+      dedupingInterval: 120000,
+    }
+  )
+
+  const [selectedSiteId, setSelectedSiteId] = useState<string>('all')
+  const [selectedDiscipline, setSelectedDiscipline] = useState<'all' | ContractDiscipline>('all')
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<'all' | 'active' | 'expired'>('all')
+  const [partyFilter, setPartyFilter] = useState<'all' | 'supplier' | 'subcontractor'>('all')
   const [createOpen, setCreateOpen] = useState(false)
 
   const rawContracts = data || []
@@ -55,7 +89,9 @@ export default function ContractsPage() {
     { revalidateOnFocus: false, dedupingInterval: 30000 }
   )
   const { data: inclusions } = useSWR(
-    rawContracts.length ? `supplier_contracts/inclusions/${rawContracts.map((row) => row.id).join(',')}` : null,
+    rawContracts.length
+      ? `supplier_contracts/inclusions/${rawContracts.map((row) => row.id).join(',')}`
+      : null,
     () => fetchContractInclusionsMap(rawContracts.map((row) => row.id)),
     { revalidateOnFocus: false }
   )
@@ -63,24 +99,77 @@ export default function ContractsPage() {
   const contracts = useMemo(
     () =>
       rawContracts.map((contract) =>
-        enrichContractWithHistory(contract, histories?.[contract.supplier_id], inclusions?.[contract.id] || [])
+        enrichContractWithHistory(
+          contract,
+          histories?.[contract.supplier_id],
+          inclusions?.[contract.id] || []
+        )
       ),
     [rawContracts, histories, inclusions]
   )
 
+  const siteCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const contract of contracts) {
+      for (const sid of contract.site_ids) {
+        counts.set(sid, (counts.get(sid) || 0) + 1)
+      }
+    }
+    return counts
+  }, [contracts])
+
+  const siteScopedContracts = useMemo(() => {
+    if (selectedSiteId === 'all') return contracts
+    return contracts.filter((contract) => contract.site_ids.includes(selectedSiteId))
+  }, [contracts, selectedSiteId])
+
+  const disciplineCounts = useMemo(() => {
+    const counts: Record<ContractDiscipline, number> = {
+      insaat: 0,
+      mekanik: 0,
+      elektrik: 0,
+      satinalma: 0,
+      hizmet_alimi: 0,
+    }
+    for (const contract of siteScopedContracts) {
+      const resolved = resolveContractDiscipline(contract)
+      if (resolved) counts[resolved] += 1
+    }
+    return counts
+  }, [siteScopedContracts])
+
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase('tr-TR')
-    return contracts.filter((contract) => {
+    return siteScopedContracts.filter((contract) => {
+      if (selectedDiscipline !== 'all') {
+        const resolved = resolveContractDiscipline(contract)
+        if (resolved !== selectedDiscipline) return false
+      }
+
       const active = isContractCurrentlyActive(contract)
       if (status === 'active' && !active) return false
       if (status === 'expired' && active) return false
+
+      if (partyFilter !== 'all' && contract.party_kind !== partyFilter) return false
+
       if (!q) return true
+      const resolvedDiscipline = resolveContractDiscipline(contract)
+      const d = contract.contract_details
       const hay = [
         contract.supplier_name,
         contract.title,
         contract.contract_no,
         contractCategoryLabel(contract.contract_category),
+        contractDisciplineLabel(resolvedDiscipline),
         contractPartyLabel(contract.party_kind),
+        d?.work_item,
+        d?.scope,
+        d?.price_type,
+        d?.material_or_labor,
+        ...(d?.company?.contact_persons || []),
+        ...(d?.company?.phones || []),
+        ...(d?.company?.tax_numbers || []),
+        ...(d?.addenda || []).map((a) => `${a.number || ''} ${a.scope || ''}`),
         ...contract.site_labels,
         ...contract.items.map((item) => item.material_item),
       ]
@@ -89,14 +178,34 @@ export default function ContractsPage() {
         .toLocaleLowerCase('tr-TR')
       return hay.includes(q)
     })
-  }, [contracts, search, status])
+  }, [siteScopedContracts, selectedDiscipline, search, status, partyFilter])
 
   const stats = useMemo(() => {
-    const subcontractors = contracts.filter((c) => c.party_kind === 'subcontractor').length
-    const suppliers = contracts.filter((c) => c.party_kind !== 'subcontractor').length
-    const expired = contracts.filter((c) => c.is_expired).length
-    return { subcontractors, suppliers, expired }
-  }, [contracts])
+    const subcontractors = filtered.filter((c) => c.party_kind === 'subcontractor').length
+    const suppliers = filtered.filter((c) => c.party_kind !== 'subcontractor').length
+    const expired = filtered.filter((c) => c.is_expired).length
+    return { total: filtered.length, subcontractors, suppliers, expired }
+  }, [filtered])
+
+  const selectedSiteName = useMemo(() => {
+    if (selectedSiteId === 'all') return null
+    return constructionSites.find((s) => s.id === selectedSiteId)?.name || null
+  }, [selectedSiteId, constructionSites])
+
+  const hasActiveFilters =
+    selectedSiteId !== 'all' ||
+    selectedDiscipline !== 'all' ||
+    status !== 'all' ||
+    partyFilter !== 'all' ||
+    search.trim().length > 0
+
+  const resetFilters = () => {
+    setSelectedSiteId('all')
+    setSelectedDiscipline('all')
+    setStatus('all')
+    setPartyFilter('all')
+    setSearch('')
+  }
 
   if (isLoading) {
     return (
@@ -107,83 +216,263 @@ export default function ContractsPage() {
   }
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-4 pb-10">
+      {/* Compact Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="inline-block border-b-2 border-[#00E676] pb-3 text-4xl font-semibold text-gray-900">
-            Toplu Alım Sözleşmeleri
+          <h1 className="inline-block border-b-2 border-[#00E676] pb-1.5 text-2xl sm:text-3xl font-semibold text-neutral-950 tracking-tight">
+            Sözleşmeler
           </h1>
-          <p className="mt-4 text-base text-gray-600">
-            Bütçe, bekleyen siparişler ve irsaliye ile düşen miktarlar
-          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500">
+            <span>
+              <strong className="font-semibold text-neutral-900">{stats.total}</strong> sözleşme
+            </span>
+            <span className="text-neutral-300">·</span>
+            <span>
+              <strong className="font-semibold text-neutral-800">{stats.subcontractors}</strong> taşeron
+            </span>
+            <span className="text-neutral-300">·</span>
+            <span>
+              <strong className="font-semibold text-neutral-800">{stats.suppliers}</strong> tedarikçi
+            </span>
+            {stats.expired > 0 && (
+              <>
+                <span className="text-neutral-300">·</span>
+                <span className="text-rose-600 font-medium">{stats.expired} pasif</span>
+              </>
+            )}
+          </div>
         </div>
+
         <Button
           type="button"
-          className="rounded-2xl bg-bordeaux text-white hover:bg-bordeaux-700"
+          className="h-10 rounded-xl bg-neutral-950 hover:bg-neutral-800 text-white px-4 text-xs font-semibold gap-1.5 shadow-xs self-start sm:self-auto"
           onClick={() => setCreateOpen(true)}
         >
-          <Plus className="mr-2 h-4 w-4" />
-          Sözleşme oluştur
+          <Plus className="h-4 w-4 text-[#00E676]" />
+          Sözleşme Oluştur
         </Button>
       </div>
 
       {error && (
-        <p className="text-sm text-red-600">Sözleşmeler yüklenirken bir hata oluştu.</p>
+        <p className="text-sm text-rose-600">Sözleşmeler yüklenirken bir hata oluştu.</p>
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <Kpi label="Taşeron sözleşmesi" value={String(stats.subcontractors)} />
-        <Kpi label="Tedarikçi sözleşmesi" value={String(stats.suppliers)} />
-        <Kpi label="Süresi dolan" value={String(stats.expired)} />
-      </div>
-
-      <Card className="rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <Input
+      {/* Compact Toolbar (PurchaseRequestsTable style) */}
+      <div className="rounded-2xl border border-neutral-200/80 bg-white p-3 space-y-2.5 shadow-2xs">
+        {/* Satır 1: Arama + Taraf + Durum + Temizle */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-1 min-w-[220px] items-center gap-1.5 rounded-full bg-[#f2f4f7] pl-3.5 pr-2">
+            <Search className="h-4 w-4 shrink-0 text-neutral-400" />
+            <input
+              type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tedarikçi veya malzeme ara"
-              className="h-12 rounded-xl pl-10"
+              placeholder={
+                selectedSiteName
+                  ? `${selectedSiteName} içinde firma, sözleşme no veya iş kalemi ara...`
+                  : 'Firma, sözleşme no, iş kalemi veya kapsam ara...'
+              }
+              className="w-full border-0 bg-transparent py-2 text-sm text-neutral-900 placeholder:font-light placeholder:text-neutral-400 !outline-none focus:outline-none focus-visible:outline-none focus:ring-0"
             />
-          </div>
-          <div className="flex rounded-xl border border-elegant-gray-200 bg-elegant-gray-50 p-1">
-            {([
-              ['all', 'Tümü'],
-              ['active', 'Aktif'],
-              ['expired', 'Süresi dolmuş'],
-            ] as const).map(([id, label]) => (
+            {search && (
               <button
-                key={id}
                 type="button"
-                onClick={() => setStatus(id)}
-                className={`rounded-lg px-3 py-2 text-sm font-medium ${
-         status === id ? 'bg-navy text-white shadow-sm' : 'text-elegant-gray-600'
-                }`}
+                onClick={() => setSearch('')}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-neutral-400 hover:bg-white hover:text-neutral-900"
               >
-                {label}
+                <X className="h-3.5 w-3.5" />
               </button>
-            ))}
+            )}
           </div>
-        </div>
-      </Card>
 
-      {filtered.length === 0 ? (
-        <div className="rounded-xl border border-elegant-gray-200 bg-white p-12 text-center shadow-sm">
-          <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-2xl bg-gray-100">
-            <FileText className="h-8 w-8 text-gray-400" />
+          <Select
+            value={partyFilter}
+            onValueChange={(v) => setPartyFilter(v as 'all' | 'supplier' | 'subcontractor')}
+          >
+            <SelectTrigger className="h-9 w-32 rounded-full border-neutral-200 bg-white text-xs font-medium">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all" className="text-xs">Tüm Taraflar</SelectItem>
+              <SelectItem value="subcontractor" className="text-xs">Taşeron</SelectItem>
+              <SelectItem value="supplier" className="text-xs">Tedarikçi</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={status}
+            onValueChange={(v) => setStatus(v as 'all' | 'active' | 'expired')}
+          >
+            <SelectTrigger className="h-9 w-32 rounded-full border-neutral-200 bg-white text-xs font-medium">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all" className="text-xs">Tüm Durumlar</SelectItem>
+              <SelectItem value="active" className="text-xs">Aktif</SelectItem>
+              <SelectItem value="expired" className="text-xs">Pasif</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-medium text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 transition-colors"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Temizle
+            </button>
+          )}
+        </div>
+
+        {/* Satır 2: Şantiyeler (Tek satır yatay kaydırılabilir) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setSelectedSiteId('all')}
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all',
+              selectedSiteId === 'all'
+                ? 'bg-neutral-950 text-white'
+                : 'bg-neutral-100/80 text-neutral-600 hover:bg-neutral-200/70 hover:text-neutral-950'
+            )}
+          >
+            <span>Tümü</span>
+            <span
+              className={cn(
+                'text-[10px]',
+                selectedSiteId === 'all' ? 'text-[#00E676] font-semibold' : 'text-neutral-400'
+              )}
+            >
+              {contracts.length}
+            </span>
+          </button>
+
+          {constructionSites.map((site) => {
+            const active = selectedSiteId === site.id
+            const count = siteCounts.get(site.id) || 0
+            return (
+              <button
+                key={site.id}
+                type="button"
+                onClick={() => setSelectedSiteId(site.id)}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all',
+                  active
+                    ? 'bg-neutral-950 text-white'
+                    : 'bg-neutral-100/80 text-neutral-600 hover:bg-neutral-200/70 hover:text-neutral-950'
+                )}
+              >
+                <span>{site.name}</span>
+                <span
+                  className={cn(
+                    'text-[10px]',
+                    active ? 'text-[#00E676] font-semibold' : 'text-neutral-400'
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Satır 3: Alt Kırılım (İnşaat, Mekanik, Elektrik, Satın Alma, Hizmet Alımı) */}
+        <div className="flex items-center justify-between gap-2 border-t border-neutral-100 pt-2">
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => setSelectedDiscipline('all')}
+              className={cn(
+                'shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-all',
+                selectedDiscipline === 'all'
+                  ? 'bg-emerald-50 text-emerald-900 font-semibold ring-1 ring-emerald-200'
+                  : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900'
+              )}
+            >
+              Tümü <span className="text-[10px] opacity-70">{siteScopedContracts.length}</span>
+            </button>
+
+            {CONTRACT_DISCIPLINES.map((disc) => {
+              const active = selectedDiscipline === disc.id
+              const count = disciplineCounts[disc.id] || 0
+              return (
+                <button
+                  key={disc.id}
+                  type="button"
+                  onClick={() => setSelectedDiscipline(disc.id)}
+                  className={cn(
+                    'shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-all',
+                    active
+                      ? 'bg-emerald-50 text-emerald-900 font-semibold ring-1 ring-emerald-200'
+                      : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900'
+                  )}
+                >
+                  {disc.label} <span className="text-[10px] opacity-70">{count}</span>
+                </button>
+              )
+            })}
           </div>
-          <h2 className="text-lg font-semibold text-gray-900">Henüz sözleşme yok</h2>
-          <p className="mt-2 text-sm text-gray-500">
-            Tedarikçi veya taşeron seçerek yeni bir sözleşme oluşturabilirsiniz.
+
+          <span className="hidden sm:inline shrink-0 text-xs text-neutral-400">
+            {filtered.length} sonuç
+          </span>
+        </div>
+      </div>
+
+      {/* Table View (PurchaseRequestsTable aesthetic) */}
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-neutral-200/80 bg-white p-12 text-center shadow-2xs">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-100">
+            <FileText className="h-5 w-5 text-neutral-400" />
+          </div>
+          <h2 className="text-sm font-semibold text-neutral-900">
+            {hasActiveFilters ? 'Filtrelere uygun sözleşme bulunamadı' : 'Henüz sözleşme yok'}
+          </h2>
+          <p className="mt-1 text-xs text-neutral-500">
+            {hasActiveFilters
+              ? 'Farklı bir şantiye, branş veya arama terimi deneyin.'
+              : 'Yeni bir sözleşme oluşturarak başlayabilirsiniz.'}
           </p>
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={resetFilters}
+              className="mt-4 rounded-xl text-xs"
+            >
+              Filtreleri Temizle
+            </Button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {filtered.map((contract) => (
-            <ContractOverviewCard key={contract.id} contract={contract} />
-          ))}
+        <div className="rounded-2xl border border-neutral-200/80 bg-white overflow-hidden shadow-2xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-neutral-100 bg-neutral-50/70 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                  <th className="py-3 pl-4 pr-3">Durum</th>
+                  <th className="py-3 px-3">Sözleşme No</th>
+                  <th className="py-3 px-3">Firma / Paydaş</th>
+                  <th className="py-3 px-3">İş Kalemi & Kapsam</th>
+                  <th className="py-3 px-3">Şantiye & Branş</th>
+                  <th className="py-3 px-3 text-right">Bedel & KDV</th>
+                  <th className="py-3 pl-3 pr-4 text-right">Tarih</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 text-sm">
+                {filtered.map((contract) => (
+                  <ContractTableRow
+                    key={contract.id}
+                    contract={contract}
+                    onClick={() => router.push(`/dashboard/contracts/${contract.id}`)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -197,94 +486,125 @@ export default function ContractsPage() {
   )
 }
 
-function ContractMeta({ contract }: { contract: ContractOverview }) {
-  const category = contractCategoryLabel(contract.contract_category)
-  const chips = [
-    contractPartyLabel(contract.party_kind),
-    category,
-    ...contract.site_labels,
-  ].filter(Boolean) as string[]
-
-  if (chips.length === 0) return null
+function ContractTableRow({
+  contract,
+  onClick,
+}: {
+  contract: ContractOverview
+  onClick: () => void
+}) {
+  const details = contract.contract_details
+  const discipline = contractDisciplineLabel(resolveContractDiscipline(contract))
+  const addendaCount = details?.addenda?.length || 0
+  const vat = details?.taxes_and_logistics?.vat
+  const isActive = isContractCurrentlyActive(contract)
 
   return (
-    <div className="mt-2 flex flex-wrap gap-1.5">
-      {chips.map((chip) => (
+    <tr
+      onClick={onClick}
+      className="group cursor-pointer hover:bg-neutral-50/90 transition-colors"
+    >
+      {/* Durum */}
+      <td className="py-3.5 pl-4 pr-3 whitespace-nowrap align-top">
         <span
-          key={chip}
-          className="rounded-full bg-elegant-gray-50 px-2 py-0.5 text-[11px] font-medium text-elegant-gray-600"
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold',
+            isActive
+              ? 'bg-emerald-50 text-emerald-800'
+              : 'bg-neutral-100 text-neutral-500'
+          )}
         >
-          {chip}
+          <span
+            className={cn(
+              'h-1.5 w-1.5 rounded-full',
+              isActive ? 'bg-emerald-500' : 'bg-neutral-400'
+            )}
+          />
+          {isActive ? 'Aktif' : 'Pasif'}
         </span>
-      ))}
-    </div>
-  )
-}
+      </td>
 
-function Kpi({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm">
-      <p className="text-sm font-semibold text-elegant-gray-500">{label}</p>
-      <p className="mt-2 text-4xl font-bold tracking-tight text-elegant-black">{value}</p>
-    </div>
-  )
-}
+      {/* Sözleşme No */}
+      <td className="py-3.5 px-3 whitespace-nowrap align-top">
+        <span className="font-mono text-xs font-semibold text-neutral-900">
+          {contract.contract_no || '—'}
+        </span>
+        {addendaCount > 0 && (
+          <span className="mt-1 block w-fit rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+            +{addendaCount} Zeyilname
+          </span>
+        )}
+      </td>
 
-function ContractOverviewCard({ contract }: { contract: ContractOverview }) {
-  return (
-    <Link href={`/dashboard/contracts/${contract.id}`}>
-      <div className="h-full rounded-xl border border-elegant-gray-200 bg-white p-5 shadow-sm transition hover:shadow-md">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-semibold text-elegant-black">{contract.supplier_name}</h3>
-            <p className="text-sm text-elegant-gray-600">
-              {contract.title || 'Toplu alım sözleşmesi'}
-              {contract.contract_no ? ` · ${contract.contract_no}` : ''}
-            </p>
-            <ContractMeta contract={contract} />
-          </div>
-          {contract.is_expired ? (
-            <Badge variant="outline" className="border-red-200 bg-red-50 text-red-700">Pasif</Badge>
-          ) : (
-            <Badge variant="outline" className="border-navy/20 bg-navy/10 text-navy">Aktif</Badge>
+      {/* Firma */}
+      <td className="py-3.5 px-3 align-top max-w-[220px]">
+        <p className="font-semibold text-neutral-950 text-xs sm:text-sm leading-snug line-clamp-1">
+          {contract.supplier_name}
+        </p>
+        <span className="mt-0.5 inline-block text-[11px] text-neutral-400">
+          {contractPartyLabel(contract.party_kind)}
+        </span>
+      </td>
+
+      {/* İş Kalemi & Kapsam */}
+      <td className="py-3.5 px-3 align-top max-w-[300px]">
+        <p className="text-xs sm:text-sm font-medium text-neutral-900 leading-snug line-clamp-1">
+          {contract.title || 'Toplu alım sözleşmesi'}
+        </p>
+        {(details?.scope || details?.price_type) && (
+          <p className="mt-0.5 text-[11px] text-neutral-500 line-clamp-1">
+            {details?.scope || details?.price_type}
+          </p>
+        )}
+      </td>
+
+      {/* Şantiye & Branş */}
+      <td className="py-3.5 px-3 align-top whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-1">
+          {contract.site_labels.slice(0, 2).map((label) => (
+            <span
+              key={label}
+              className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700"
+            >
+              {label}
+            </span>
+          ))}
+          {discipline && (
+            <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+              {discipline}
+            </span>
           )}
         </div>
-        <div className="mt-4 space-y-3">
-          {contract.items.map((item) => {
-            const pct = Math.round(item.usage_ratio * 100)
-            const tone = contractUsageTone(pct)
-            return (
-              <div key={item.id} className="rounded-lg bg-elegant-gray-50 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-medium text-elegant-black">{item.material_item}</p>
-                  <p className="text-sm text-elegant-gray-600">
-                    {formatContractMoney(item.unit_price, item.currency)} / {item.unit}
-                  </p>
-                </div>
-                <p className="mt-1 text-xs text-elegant-gray-500">
-                  {formatContractQty(item.delivered_quantity, item.unit)} kullanılan · kalan {formatContractQty(item.remaining_quantity, item.unit)}
-                </p>
-                <div className="mt-2 h-2 overflow-hidden rounded-full bg-white">
-                  <div
-                    className={`h-full rounded-full ${tone.bar}`}
-                    style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-                  />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-        <p className="mt-3 text-xs text-elegant-gray-500">
-          Bitiş: {formatContractDate(contract.end_date)}
+      </td>
+
+      {/* Bedel & KDV */}
+      <td className="py-3.5 px-3 text-right whitespace-nowrap align-top">
+        <p className="text-xs sm:text-sm font-semibold text-neutral-950 tabular-nums">
           {contract.budget_amount != null
-            ? ` · Bütçe ${formatContractMoney(contract.budget_amount, contract.budget_currency)} · fatura ${formatContractMoney(
-                contract.invoiced_amounts.find((row) => row.currency === contract.budget_currency)?.amount || 0,
-                contract.budget_currency
-              )}`
-            : ''}
-          {contract.pending_orders.length > 0 ? ` · ${contract.pending_orders.length} sipariş beklemede` : ''}
+            ? formatContractMoney(contract.budget_amount, contract.budget_currency)
+            : details?.price_type || '—'}
         </p>
-      </div>
-    </Link>
+        {vat && (
+          <span className="text-[11px] text-neutral-400">KDV: {vat}</span>
+        )}
+      </td>
+
+      {/* Tarih + Chevron */}
+      <td className="py-3.5 pl-3 pr-4 text-right whitespace-nowrap align-top">
+        <div className="inline-flex items-center gap-2">
+          <div className="text-right">
+            <p className="text-xs text-neutral-700 tabular-nums">
+              {contract.start_date ? formatContractDate(contract.start_date) : '—'}
+            </p>
+            {contract.end_date && (
+              <p className="text-[10px] text-neutral-400 tabular-nums">
+                → {formatContractDate(contract.end_date)}
+              </p>
+            )}
+          </div>
+          <ChevronRight className="h-4 w-4 text-neutral-300 group-hover:text-neutral-900 group-hover:translate-x-0.5 transition-all" />
+        </div>
+      </td>
+    </tr>
   )
 }

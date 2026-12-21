@@ -15,6 +15,7 @@ import { createClient } from '@/lib/supabase/client'
 import {
   CONTRACT_UNITS,
   type ContractCategory,
+  type ContractDiscipline,
   type ContractOverview,
   type ContractPartyKind,
   type CreateContractItemInput,
@@ -48,6 +49,7 @@ interface ContractDetailsFormProps {
   supplierName?: string
   partyKind: ContractPartyKind
   contractCategory: ContractCategory | null
+  contractDiscipline?: ContractDiscipline | null
   siteIds: string[]
   summary?: React.ReactNode
   cancelLabel?: string
@@ -63,6 +65,7 @@ export function ContractDetailsForm({
   supplierName,
   partyKind,
   contractCategory,
+  contractDiscipline = null,
   siteIds,
   summary,
   cancelLabel = 'Vazgeç',
@@ -215,6 +218,7 @@ export function ContractDetailsForm({
           supplier_id: supplierId,
           party_kind: partyKind,
           contract_category: contractCategory,
+          contract_discipline: contractDiscipline,
           site_ids: siteIds,
           title: title || `${supplierName || 'Tedarikçi'} sözleşmesi`,
           contract_no: contractNo,

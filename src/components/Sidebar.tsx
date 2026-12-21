@@ -31,7 +31,9 @@ import {
   UserCog,
   Plus,
   BarChart3,
-  Receipt
+  Receipt,
+  Gavel,
+  ClipboardCheck
 } from 'lucide-react'
 
 const fetchPendingRequestsCount = async (role: string) => {
@@ -83,6 +85,12 @@ const getNavigation = (pendingCount: number, userRole: string, extraMenuIds: str
       badge: pendingCount > 0 ? pendingCount.toString() : undefined
     },
     {
+      id: 'tender-requests',
+      title: 'İhale Talepleri',
+      href: '/dashboard/tender-requests',
+      icon: Gavel
+    },
+    {
       id: 'sites',
       title: 'Organizasyon Birimleri',
       href: '/dashboard/sites',
@@ -99,6 +107,12 @@ const getNavigation = (pendingCount: number, userRole: string, extraMenuIds: str
       title: 'Sözleşmeler',
       href: '/dashboard/contracts',
       icon: FileText
+    },
+    {
+      id: 'hakedis',
+      title: 'Hakediş',
+      href: '/dashboard/hakedis',
+      icon: ClipboardCheck
     },
     {
       id: 'quote-comparison',

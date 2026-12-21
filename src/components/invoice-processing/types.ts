@@ -42,7 +42,7 @@ export type InvoiceMetaResponse = {
 export interface DraftLine {
   key: string
   scanned: ScannedInvoiceLine
-  matchStatus: 'code' | 'suggested' | 'missing' | 'manual'
+  matchStatus: 'remembered' | 'code' | 'suggested' | 'missing' | 'manual'
   codeWarning: string | null
   candidates: LinasoftStokItem[]
   /** Faturada yazan ürün adı. Linasoft kartı olsa da bu ad ekranda kalır. */

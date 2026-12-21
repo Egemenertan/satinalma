@@ -11,8 +11,10 @@ import {
   type ContractRequestRow,
 } from '@/components/contracts/ContractRelatedRequests'
 import { ContractSummaryCard } from '@/components/contracts/ContractSummaryCard'
+import { ContractExcelDetailsPanel } from '@/components/contracts/ContractExcelDetailsPanel'
+import { ContractBoqSection } from '@/components/contracts/ContractBoqSection'
 import { contractUsageTone, formatContractDate, formatContractMoney, formatContractQty } from '@/lib/contracts'
-import { contractCategoryLabel, contractPartyLabel } from '@/lib/contract-setup'
+import { contractCategoryLabel, contractDisciplineLabel, contractPartyLabel, resolveContractDiscipline } from '@/lib/contract-setup'
 import {
   matchHistoryAmountFromRequests,
   matchHistoryUsageForItem,
@@ -284,6 +286,7 @@ export default function ContractDetailPage({ params: paramsPromise }: { params: 
             {[
               contract.status === 'cancelled' ? 'İptal' : contract.is_expired ? 'Süresi doldu' : 'Aktif',
               contractPartyLabel(contract.party_kind),
+              contractDisciplineLabel(resolveContractDiscipline(contract)),
               contractCategoryLabel(contract.contract_category),
               contract.contract_no,
               ...contract.site_labels,
@@ -362,6 +365,10 @@ export default function ContractDetailPage({ params: paramsPromise }: { params: 
           )}
         </div>
       </section>
+
+      <ContractExcelDetailsPanel details={contract.contract_details} />
+
+      <ContractBoqSection contractId={contract.id} currency={contract.budget_currency} />
 
       {itemsWithUsage.length > 0 && (
         <div className="space-y-4">

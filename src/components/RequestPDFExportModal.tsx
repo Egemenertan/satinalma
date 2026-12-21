@@ -11,6 +11,7 @@ interface RequestPDFExportModalProps {
   isOpen: boolean
   onClose: () => void
   request: any
+  shipmentData?: Record<string, { total_shipped: number; shipments?: any[] }>
   showToast: (message: string, type: 'success' | 'error' | 'info') => void
 }
 
@@ -18,6 +19,7 @@ export default function RequestPDFExportModal({
   isOpen,
   onClose,
   request,
+  shipmentData,
   showToast
 }: RequestPDFExportModalProps) {
   const [isGenerating, setIsGenerating] = useState(false)
@@ -51,16 +53,64 @@ export default function RequestPDFExportModal({
   const handleExportPDF = async () => {
     try {
       setIsGenerating(true)
-      
-      console.log('📄 PDF Export başlatılıyor:', {
-        requestId: request.id,
-        title: request.title,
-        materialsCount: request.purchase_request_items?.length || 0,
-        generatedBy: currentUser
-      })
 
-      // PDF oluştur - current user bilgisini gönder
-      await generateRequestSubmittedPDF(request, currentUser)
+      // En güncel gönderim ve malzeme miktarlarını veritabanından çek (gönderim hemen sonrası bayat state riskini önle)
+      let effectiveShipmentData: Record<string, { total_shipped: number; shipments?: any[] }> =
+        shipmentData ? { ...shipmentData } : {}
+      let effectiveRequest = request
+
+      if (request?.id) {
+        try {
+          const [shipmentsRes, itemsRes] = await Promise.all([
+            supabase
+              .from('shipments')
+              .select('purchase_request_item_id, shipped_quantity')
+              .eq('purchase_request_id', request.id),
+            supabase
+              .from('purchase_request_items')
+              .select('id, quantity, original_quantity')
+              .eq('purchase_request_id', request.id)
+          ])
+
+          if (!shipmentsRes.error && shipmentsRes.data) {
+            const freshShipments: Record<string, { total_shipped: number; shipments: any[] }> = {}
+            for (const row of shipmentsRes.data) {
+              const itemId = row.purchase_request_item_id
+              if (!itemId) continue
+              const qty = Number(row.shipped_quantity ?? 0)
+              if (!freshShipments[itemId]) {
+                freshShipments[itemId] = { total_shipped: 0, shipments: [] }
+              }
+              if (Number.isFinite(qty) && qty > 0) {
+                freshShipments[itemId].total_shipped += qty
+              }
+              freshShipments[itemId].shipments.push(row)
+            }
+            effectiveShipmentData = freshShipments
+          }
+
+          if (!itemsRes.error && itemsRes.data && Array.isArray(request.purchase_request_items)) {
+            const freshById = new Map(itemsRes.data.map((i: any) => [i.id, i]))
+            effectiveRequest = {
+              ...request,
+              purchase_request_items: request.purchase_request_items.map((item: any) => {
+                const fresh = freshById.get(item.id)
+                if (!fresh) return item
+                return {
+                  ...item,
+                  quantity: fresh.quantity ?? item.quantity,
+                  original_quantity: fresh.original_quantity ?? item.original_quantity,
+                }
+              })
+            }
+          }
+        } catch (fetchErr) {
+          console.warn('PDF için güncel gönderim verisi alınamadı, mevcut veri kullanılacak:', fetchErr)
+        }
+      }
+
+      // PDF oluştur - current user ve gönderim bilgilerini gönder
+      await generateRequestSubmittedPDF(effectiveRequest, currentUser, effectiveShipmentData)
       
       showToast('PDF başarıyla oluşturuldu!', 'success')
       
@@ -155,8 +205,8 @@ export default function RequestPDFExportModal({
                 <ul className="space-y-1 text-blue-800">
                   <li>• Talep bilgileri ve detayları</li>
                   <li>• Tüm malzeme listesi ({materialsCount} adet)</li>
-                  <li>• Teknik özellikler ve notlar</li>
-                  <li>• Kullanım amaçları</li>
+                  <li>• Talep edilen, gönderilen ve kalan miktarlar</li>
+                  <li>• Teknik özellikler ve kullanım amaçları</li>
                 </ul>
               </div>
             </div>

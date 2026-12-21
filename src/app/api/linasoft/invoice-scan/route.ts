@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const catalogsReady = loadMatchCatalogs(firmaId)
     const ocr = await extractInvoiceFromImage({ data, mediaType: file.type as InvoiceScanMediaType })
     await catalogsReady
-    const matched = await matchScannedInvoice(ocr.invoice, { firmaId })
+    const matched = await matchScannedInvoice(ocr.invoice, { firmaId, supabase: auth.viewer.supabase })
     const amountLines = matched.invoice.lines.map((line) => ({
       quantity: line.quantity,
       unitPrice: line.unitPrice,

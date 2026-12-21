@@ -5,6 +5,7 @@ export interface RequestsNavigationState {
   statusFilter: string
   locationFilter: string
   deliveryStatusFilter: string
+  onlyMine: boolean
   scrollY: number
 }
 
@@ -18,6 +19,7 @@ const DEFAULT_NAVIGATION_STATE: RequestsNavigationState = {
   statusFilter: 'all',
   locationFilter: 'all',
   deliveryStatusFilter: 'all',
+  onlyMine: false,
   scrollY: 0,
 }
 
@@ -60,6 +62,7 @@ export function readRequestsNavigationState(): RequestsNavigationState | null {
       statusFilter: typeof parsed.statusFilter === 'string' ? parsed.statusFilter : 'all',
       locationFilter: typeof parsed.locationFilter === 'string' ? parsed.locationFilter : 'all',
       deliveryStatusFilter: typeof parsed.deliveryStatusFilter === 'string' ? parsed.deliveryStatusFilter : 'all',
+      onlyMine: parsed.onlyMine === true,
       scrollY,
     }
   } catch {

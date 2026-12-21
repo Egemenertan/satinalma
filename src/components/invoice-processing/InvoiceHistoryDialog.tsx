@@ -7,11 +7,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { quietButtonClass } from './surface'
 import type { InvoiceScanListItem } from './types'
 
-const STATUS_LABEL: Record<InvoiceScanListItem['status'], string> = {
-  reading: 'Okunuyor',
-  scanned: 'Okundu',
-  sent: 'Gönderildi',
-  failed: 'Gönderilemedi',
+const STATUS_META: Record<InvoiceScanListItem['status'], { label: string; className: string }> = {
+  reading: { label: 'Okunuyor', className: 'bg-sky-50 text-sky-700' },
+  scanned: { label: 'Okundu', className: 'bg-neutral-100 text-neutral-600' },
+  sent: { label: 'Gönderildi', className: 'bg-emerald-50 text-emerald-700' },
+  failed: { label: 'Gönderilemedi', className: 'bg-red-50 text-red-700' },
 }
 
 function money(value: number | null | undefined) {
@@ -80,23 +80,34 @@ export function InvoiceHistoryDialog({ onOpen }: InvoiceHistoryDialogProps) {
               </div>
             )}
             {!loading && scans.length === 0 && <p className="px-1 py-6 text-sm text-neutral-500">Henüz okunmuş fatura yok.</p>}
-            {scans.map((scan) => (
-              <button
-                key={scan.id}
-                type="button"
-                disabled={scan.status === 'reading' || openingId === scan.id}
-                onClick={() => void choose(scan)}
-                className="flex w-full items-center justify-between gap-4 rounded-2xl px-3 py-3 text-left hover:bg-neutral-100 disabled:opacity-50"
-              >
-                <span>
-                  <span className="block truncate text-sm font-medium text-neutral-950">{scan.supplier_name || 'Tedarikçi okunamadı'}</span>
-                  <span className="mt-0.5 block text-xs text-neutral-400">
-                    {scan.invoice_no || 'No yok'} · {scan.invoice_date || scan.created_at.slice(0, 10)} · {STATUS_LABEL[scan.status]}
+            {scans.map((scan) => {
+              const st = STATUS_META[scan.status]
+              return (
+                <button
+                  key={scan.id}
+                  type="button"
+                  disabled={scan.status === 'reading' || openingId === scan.id}
+                  onClick={() => void choose(scan)}
+                  className="flex w-full items-center justify-between gap-4 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-neutral-50 disabled:opacity-50"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-neutral-900">
+                      {scan.supplier_name || 'Tedarikçi okunamadı'}
+                    </span>
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-neutral-400">
+                      <span>{scan.invoice_no || 'No yok'}</span>
+                      <span>·</span>
+                      <span>{scan.invoice_date || scan.created_at.slice(0, 10)}</span>
+                      <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${st.className}`}>
+                        {st.label}
+                        {scan.linasoft_fis_no ? ` #${scan.linasoft_fis_no}` : ''}
+                      </span>
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 text-sm tabular-nums text-neutral-950">{money(scan.grand_total)}</span>
-              </button>
-            ))}
+                  <span className="shrink-0 text-sm font-medium tabular-nums text-neutral-900">{money(scan.grand_total)}</span>
+                </button>
+              )
+            })}
           </div>
         </DialogContent>
       </Dialog>

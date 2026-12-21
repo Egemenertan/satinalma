@@ -1,8 +1,10 @@
 import 'server-only'
 
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchCariListesi, fetchStokListesi, type LinasoftCariListItem, type LinasoftStokItem } from './client'
 import { barcodeCheckOk } from './barcode'
 import type { ScannedInvoice, ScannedInvoiceLine } from './invoice-ocr'
+import { loadRememberedStockMappings, stockMappingKey } from './stock-mapping-memory'
 import {
   barcodeKey,
   buildProductIndex,
@@ -22,7 +24,7 @@ import {
  * amaçlı modülden (barkod/kod önce, sonra en yakın isim) uyarlanmıştır.
  */
 
-export type LineMatchStatus = 'code' | 'suggested' | 'missing'
+export type LineMatchStatus = 'remembered' | 'code' | 'suggested' | 'missing'
 
 export interface LineMatch {
   status: LineMatchStatus
@@ -60,14 +62,23 @@ const CODE_NAME_MIN_SCORE = 0.3
 function matchLine(
   scanned: ScannedInvoiceLine,
   index: ProductIndex,
+  byId: Map<number, LinasoftStokItem>,
   byBarcode: Map<string, LinasoftStokItem>,
-  byKodu: Map<number, LinasoftStokItem>
+  byKodu: Map<number, LinasoftStokItem>,
+  rememberedByKey: Map<string, number>
 ): MatchedLine {
   const key = barcodeKey(scanned.productCode)
   const barcodeBad = barcodeCheckOk(scanned.productCode) === false
   let codeWarning = barcodeBad
     ? `Kod ${scanned.productCode} hatalı okunmuş olabilir (barkod kontrol hanesi tutmuyor).`
     : null
+
+  const memKey = stockMappingKey(scanned.description)
+  const rememberedStokId = memKey ? rememberedByKey.get(memKey) : undefined
+  const rememberedHit = rememberedStokId ? byId.get(rememberedStokId) : undefined
+  if (rememberedHit) {
+    return { scanned, match: { status: 'remembered', product: rememberedHit, candidates: [] }, codeWarning }
+  }
 
   const byBarcodeHit = key ? byBarcode.get(key) : undefined
   if (byBarcodeHit) return { scanned, match: { status: 'code', product: byBarcodeHit, candidates: [] }, codeWarning }
@@ -148,6 +159,11 @@ interface MatchCatalog {
 let catalogCache: { firmaId: number; at: number; value: MatchCatalog } | null = null
 let catalogFlight: { firmaId: number; promise: Promise<MatchCatalog> } | null = null
 
+/** Yeni stok kartı oluşturulduğunda bellek içi katalog önbelleğini temizler. */
+export function invalidateMatchCatalog(firmaId?: number): void {
+  if (firmaId == null || catalogCache?.firmaId === firmaId) catalogCache = null
+}
+
 /** Cari ve stok listesi okuma sırasında hazırlanır; birkaç dakika bellekte kalır. */
 export function loadMatchCatalogs(firmaId: number): Promise<MatchCatalog> {
   if (catalogCache && catalogCache.firmaId === firmaId && Date.now() - catalogCache.at < CATALOG_TTL_MS) {
@@ -184,18 +200,28 @@ async function fetchAllAccounts(firmaId: number): Promise<LinasoftCariListItem[]
   return [...byId.values()]
 }
 
-export async function matchScannedInvoice(invoice: ScannedInvoice, options: { firmaId: number }): Promise<MatchedInvoice> {
+export async function matchScannedInvoice(
+  invoice: ScannedInvoice,
+  options: { firmaId: number; supabase?: SupabaseClient }
+): Promise<MatchedInvoice> {
   const { accounts, products, index } = await loadMatchCatalogs(options.firmaId)
 
+  const { supplier, candidates: supplierCandidates } = matchSupplier(invoice, accounts)
+  const rememberedByKey =
+    options.supabase && supplier?.cariKartId
+      ? await loadRememberedStockMappings(options.supabase, options.firmaId, supplier.cariKartId)
+      : new Map<string, number>()
+
+  const byId = new Map<number, LinasoftStokItem>()
   const byBarcode = new Map<string, LinasoftStokItem>()
   const byKodu = new Map<number, LinasoftStokItem>()
   for (const product of products) {
+    if (product.stokId && !byId.has(product.stokId)) byId.set(product.stokId, product)
     const key = barcodeKey(product.barkod)
     if (key && !byBarcode.has(key)) byBarcode.set(key, product)
     if (product.kodu && !byKodu.has(product.kodu)) byKodu.set(product.kodu, product)
   }
-  const lines = invoice.lines.map((scanned) => matchLine(scanned, index, byBarcode, byKodu))
-  const { supplier, candidates: supplierCandidates } = matchSupplier(invoice, accounts)
+  const lines = invoice.lines.map((scanned) => matchLine(scanned, index, byId, byBarcode, byKodu, rememberedByKey))
 
   return { invoice, supplier, supplierCandidates, lines }
 }

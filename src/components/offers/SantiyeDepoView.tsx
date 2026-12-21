@@ -960,6 +960,7 @@ export default function SantiyeDepoView({
       isOpen={showPDFExportModal}
       onClose={() => setShowPDFExportModal(false)}
       request={request}
+      shipmentData={shipmentData}
       showToast={showToast}
     />
 

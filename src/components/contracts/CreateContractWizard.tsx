@@ -8,15 +8,15 @@ import { Input } from '@/components/ui/input'
 import { ContractDetailsForm } from '@/components/contracts/ContractDetailsForm'
 import {
   CONTRACT_CATEGORIES,
-  CONTRACT_PROJECT_KEYS,
+  CONTRACT_DISCIPLINES,
   contractCategoryLabel,
+  contractDisciplineLabel,
   contractPartyLabel,
-  contractProjectKeyLabel,
 } from '@/lib/contract-setup'
-import { fetchQuoteComparisonSites, type QuoteComparisonSite } from '@/lib/quoteComparison/projectSites'
-import type { ContractCategory, ContractPartyKind } from '@/lib/contracts'
+import type { ContractCategory, ContractDiscipline, ContractPartyKind } from '@/lib/contracts'
 import {
   createSubcontractor,
+  fetchContractFilterSites,
   fetchContractParties,
   type ContractPartyOption,
 } from '@/services/contracts.service'
@@ -65,6 +65,7 @@ export function CreateContractWizard({
   const [query, setQuery] = useState('')
   const [siteIds, setSiteIds] = useState<string[]>([])
   const [category, setCategory] = useState<ContractCategory | null>(null)
+  const [discipline, setDiscipline] = useState<ContractDiscipline | null>(null)
   const [creatingParty, setCreatingParty] = useState(false)
   const [newPartyOpen, setNewPartyOpen] = useState(false)
   const [newParty, setNewParty] = useState({
@@ -82,18 +83,10 @@ export function CreateContractWizard({
     open ? 'contract-wizard/subcontractors' : null,
     () => fetchContractParties('subcontractor')
   )
-  const { data: projectSites, isLoading: projectsLoading } = useSWR(
-    open ? 'contract-wizard/projects' : null,
-    fetchQuoteComparisonSites
+  const { data: projects = [], isLoading: projectsLoading } = useSWR(
+    open ? 'contract-wizard/construction-sites' : null,
+    fetchContractFilterSites
   )
-
-  const projects = useMemo(() => {
-    const byKey = new Map((projectSites || []).map((site) => [site.key, site]))
-    return CONTRACT_PROJECT_KEYS.flatMap((key) => {
-      const site = byKey.get(key)
-      return site ? [site] : []
-    })
-  }, [projectSites])
 
   useEffect(() => {
     if (!open) {
@@ -105,6 +98,7 @@ export function CreateContractWizard({
       setQuery('')
       setSiteIds([])
       setCategory(null)
+      setDiscipline(null)
       setNewPartyOpen(false)
       setNewParty({ name: '', contact_person: '', phone: '', tax_number: '' })
       return
@@ -431,7 +425,7 @@ export function CreateContractWizard({
                               : 'border-elegant-gray-200 bg-white hover:border-elegant-gray-300'
                           )}
                         >
-                          <span className="text-sm font-semibold">{contractProjectKeyLabel(project.key)}</span>
+                          <span className="text-sm font-semibold">{project.name}</span>
                           <span
                             className={cn(
                               'flex h-6 w-6 items-center justify-center rounded-full border',
@@ -448,38 +442,69 @@ export function CreateContractWizard({
               )}
 
               {step === 3 && (
-                <div className="space-y-3">
-                  {CONTRACT_CATEGORIES.map((item) => {
-                    const selected = category === item.id
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setCategory(item.id)}
-                        className={cn(
-                          'flex w-full items-center justify-between gap-4 rounded-2xl border px-5 py-4 text-left transition',
-                          selected
-                            ? 'border-black bg-black text-white'
-                            : 'border-elegant-gray-200 bg-white hover:border-elegant-gray-300'
-                        )}
-                      >
-                        <span>
-                          <span className="block text-base font-semibold">{item.title}</span>
-                          <span className={cn('mt-1 block text-sm', selected ? 'text-white/70' : 'text-elegant-gray-500')}>
-                            {item.description}
-                          </span>
-                        </span>
-                        <span
+                <div className="space-y-5">
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-elegant-gray-500">
+                      Sözleşme Türü
+                    </p>
+                    {CONTRACT_CATEGORIES.map((item) => {
+                      const selected = category === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setCategory(item.id)}
                           className={cn(
-                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border',
-                            selected ? 'border-white bg-white text-black' : 'border-elegant-gray-300'
+                            'flex w-full items-center justify-between gap-4 rounded-2xl border px-5 py-4 text-left transition',
+                            selected
+                              ? 'border-black bg-black text-white'
+                              : 'border-elegant-gray-200 bg-white hover:border-elegant-gray-300'
                           )}
                         >
-                          {selected && <Check className="h-3.5 w-3.5" />}
-                        </span>
-                      </button>
-                    )
-                  })}
+                          <span>
+                            <span className="block text-base font-semibold">{item.title}</span>
+                            <span className={cn('mt-1 block text-sm', selected ? 'text-white/70' : 'text-elegant-gray-500')}>
+                              {item.description}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border',
+                              selected ? 'border-white bg-white text-black' : 'border-elegant-gray-300'
+                            )}
+                          >
+                            {selected && <Check className="h-3.5 w-3.5" />}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div className="space-y-2.5 pt-2 border-t border-elegant-gray-200">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-elegant-gray-500">
+                      Alt Kırılım / Branş
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {CONTRACT_DISCIPLINES.map((item) => {
+                        const selected = discipline === item.id
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setDiscipline(selected ? null : item.id)}
+                            className={cn(
+                              'rounded-xl border px-4 py-2.5 text-sm font-medium transition',
+                              selected
+                                ? 'border-black bg-black text-white'
+                                : 'border-elegant-gray-200 bg-white text-elegant-gray-700 hover:border-elegant-gray-300'
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -513,6 +538,7 @@ export function CreateContractWizard({
               supplierName={partyName}
               partyKind={partyKind}
               contractCategory={category}
+              contractDiscipline={discipline}
               siteIds={siteIds}
               cancelLabel="Geri"
               summary={
@@ -521,6 +547,7 @@ export function CreateContractWizard({
                   partyName={partyName}
                   projects={projects.filter((project) => siteIds.includes(project.id))}
                   category={category}
+                  discipline={discipline}
                 />
               }
               onCancel={() => setStep(3)}
@@ -542,18 +569,22 @@ function SelectionSummary({
   partyName,
   projects,
   category,
+  discipline,
 }: {
   partyKind: ContractPartyKind
   partyName: string
-  projects: QuoteComparisonSite[]
+  projects: Array<{ id: string; name: string }>
   category: ContractCategory
+  discipline: ContractDiscipline | null
 }) {
-  const labels = projects.map((project) => contractProjectKeyLabel(project.key))
+  const labels = projects.map((project) => project.name)
+  const disciplineLabel = contractDisciplineLabel(discipline)
   return (
     <div className="mb-5 flex flex-wrap gap-2">
       <SummaryChip label={contractPartyLabel(partyKind)} value={partyName} />
       <SummaryChip label="Projeler" value={labels.join(', ')} />
       <SummaryChip label="Tür" value={contractCategoryLabel(category) || ''} />
+      {disciplineLabel && <SummaryChip label="Branş" value={disciplineLabel} />}
     </div>
   )
 }

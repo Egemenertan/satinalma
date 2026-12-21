@@ -162,25 +162,28 @@ export const generateRequestPDF = async (data: RequestSubmittedPDFData): Promise
   }
 }
 
+export type RequestShipmentSummaryMap = Record<
+  string,
+  { total_shipped?: number; shipments?: Array<{ shipped_quantity?: number | string | null }> }
+>
+
 /**
  * Transform request data to PDF format
  */
-export const transformRequestToPDFData = (requestData: any, currentUser?: any): RequestSubmittedPDFData => {
+export const transformRequestToPDFData = (
+  requestData: any,
+  currentUser?: any,
+  shipmentData?: RequestShipmentSummaryMap
+): RequestSubmittedPDFData => {
   // Site name'i birden fazla kaynaktan kontrol et
   const siteName = requestData.sites?.name || 
                    requestData.site_name || 
                    (requestData.site_id ? 'Site Bilgisi Yükleniyor...' : 'Belirtilmemiş')
   
-  console.log('🏢 Site Name Debug:', {
-    fromSitesJoin: requestData.sites?.name,
-    fromSiteNameField: requestData.site_name,
-    siteId: requestData.site_id,
-    finalSiteName: siteName
-  })
-  
   return {
     request: {
       id: requestData.id,
+      request_number: requestData.request_number || '',
       title: requestData.title || 'Satın Alma Talebi',
       created_at: requestData.created_at,
       status: requestData.status || 'Beklemede',
@@ -190,19 +193,40 @@ export const transformRequestToPDFData = (requestData: any, currentUser?: any): 
       site_name: siteName,
       requester_name: requestData.profiles?.full_name || '',
       requester_email: requestData.profiles?.email || ''
-    },
-    materials: (requestData.purchase_request_items || []).map((item: any) => ({
-      id: item.id,
-      item_name: item.item_name || item.material_item_name || 'Malzeme',
-      quantity: item.quantity || 0,
-      unit: item.unit || 'adet',
-      brand: item.brand || '',
-      specifications: item.specifications || '',
-      purpose: item.purpose || '',
-      delivery_date: item.delivery_date || '',
-      material_class: item.material_class || '',
-      material_group: item.material_group || ''
-    })),
+    } as any,
+    materials: (requestData.purchase_request_items || []).map((item: any) => {
+      const remainingQuantity = Math.max(0, Number(item.quantity ?? 0))
+      const shipmentEntry = shipmentData?.[item.id]
+      const shippedFromEntry =
+        typeof shipmentEntry?.total_shipped === 'number' && Number.isFinite(shipmentEntry.total_shipped)
+          ? shipmentEntry.total_shipped
+          : (shipmentEntry?.shipments || []).reduce(
+              (sum, s) => sum + Math.max(0, Number(s?.shipped_quantity ?? 0)),
+              0
+            )
+      const shippedQuantity = Math.max(0, shippedFromEntry)
+      const originalRaw = Number(item.original_quantity ?? 0)
+      const requestedQuantity =
+        originalRaw > 0
+          ? originalRaw
+          : remainingQuantity + shippedQuantity
+
+      return {
+        id: item.id,
+        item_name: item.item_name || item.material_item_name || 'Malzeme',
+        quantity: requestedQuantity,
+        requested_quantity: requestedQuantity,
+        shipped_quantity: shippedQuantity,
+        remaining_quantity: remainingQuantity,
+        unit: item.unit || 'adet',
+        brand: item.brand || '',
+        specifications: item.specifications || '',
+        purpose: item.purpose || '',
+        delivery_date: item.delivery_date || '',
+        material_class: item.material_class || '',
+        material_group: item.material_group || ''
+      }
+    }),
     generatedBy: {
       name: currentUser?.full_name || '',
       email: currentUser?.email || ''
@@ -213,8 +237,12 @@ export const transformRequestToPDFData = (requestData: any, currentUser?: any): 
 /**
  * Main export function - Generate Request PDF from data
  */
-export const generateRequestSubmittedPDF = async (requestData: any, currentUser?: any): Promise<void> => {
-  const pdfData = transformRequestToPDFData(requestData, currentUser)
+export const generateRequestSubmittedPDF = async (
+  requestData: any,
+  currentUser?: any,
+  shipmentData?: RequestShipmentSummaryMap
+): Promise<void> => {
+  const pdfData = transformRequestToPDFData(requestData, currentUser, shipmentData)
   await generateRequestPDF(pdfData)
 }
 

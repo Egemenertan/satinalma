@@ -6,6 +6,8 @@ import {
   type ContractOverview,
   type ContractPendingOrder,
   type ContractCategory,
+  type ContractDiscipline,
+  type ContractExcelDetails,
   type ContractPartyKind,
   type CreateContractInput,
   type UpdateContractInput,
@@ -17,7 +19,7 @@ import {
   isContractExpiringSoon,
   normalizeMaterialName,
 } from '@/lib/contracts'
-import { contractProjectLabel } from '@/lib/contract-setup'
+import { contractProjectLabel, filterContractSites } from '@/lib/contract-setup'
 import { invalidateContractsCache } from '@/lib/cache'
 
 type RawContract = {
@@ -34,6 +36,8 @@ type RawContract = {
   budget_currency: string | null
   party_kind: ContractPartyKind | null
   contract_category: ContractCategory | null
+  contract_discipline: ContractDiscipline | null
+  contract_details?: ContractExcelDetails | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -133,6 +137,8 @@ function buildOverview(contracts: RawContract[], activity: ContractActivity): Co
       budget_currency: budgetCurrency,
       party_kind: contract.party_kind || 'supplier',
       contract_category: contract.contract_category || null,
+      contract_discipline: contract.contract_discipline || null,
+      contract_details: contract.contract_details || null,
       document_urls: contract.document_urls || [],
       supplier_name: supplier?.name || (contract.party_kind === 'subcontractor' ? 'Taşeron' : 'Tedarikçi'),
       site_ids: sites.site_ids,
@@ -573,6 +579,7 @@ export async function createSupplierContract(input: CreateContractInput): Promis
       budget_currency: input.budget_currency || 'TRY',
       party_kind: input.party_kind || 'supplier',
       contract_category: input.contract_category || null,
+      contract_discipline: input.contract_discipline || null,
       status: 'active',
       created_by: user?.id || null,
     })
@@ -919,4 +926,21 @@ export async function confirmContractDelivery(params: {
 
 export function describeContractOption(option: ActiveContractOption): string {
   return `${option.supplier_name} · kalan ${formatContractQty(option.remaining_quantity, option.unit)}`
+}
+
+export async function fetchContractFilterSites(): Promise<Array<{ id: string; name: string }>> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from('sites')
+    .select('id, name')
+    .order('name', { ascending: true })
+
+  if (error || !data) {
+    console.warn('Sözleşme şantiyeleri yüklenemedi:', error?.message)
+    return []
+  }
+
+  return filterContractSites(
+    data.filter((row: any): row is { id: string; name: string } => Boolean(row?.id && row?.name))
+  )
 }

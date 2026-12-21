@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { createClient } from '@/lib/supabase/client'
 import { invalidatePurchaseRequestsCache } from '@/lib/cache'
 import { OffersPageProps } from './types'
+import { fetchGmoDepartmentApprovers, GMO_SITE_ID } from '@/lib/gmo-department-approval'
 
 interface DepartmentHeadViewProps extends Pick<OffersPageProps, 'request' | 'onRefresh' | 'showToast'> {}
 
@@ -43,18 +44,18 @@ export default function DepartmentHeadView({ request, onRefresh, showToast }: De
           return
         }
 
-        const GMO_SITE_ID = '18e8e316-1291-429d-a591-5cec97d235b7'
         const userDept = profile.department || 'Genel'
         const requestDept = request.department || 'Genel'
-        
+
         setUserDepartment(userDept)
 
-        // Yetki kontrolü: Aynı departman + GMO sitesi + department_head rolü
-        const isAuth = 
-          profile.role === 'department_head' &&
-          profile.site_id?.includes(GMO_SITE_ID) &&
-          request.site_id === GMO_SITE_ID &&
-          userDept === requestDept
+        // Yetki: GMO talebi + kullanıcı bu departmanın onaycısı
+        // (department_head; departmanda yoksa aynı departmanın site_manager'ı)
+        let isAuth = false
+        if (request.site_id === GMO_SITE_ID && profile.site_id?.includes(GMO_SITE_ID)) {
+          const approvers = await fetchGmoDepartmentApprovers(supabase, requestDept)
+          isAuth = approvers.some((approver) => approver.id === user.id)
+        }
 
         setIsAuthorized(isAuth)
 

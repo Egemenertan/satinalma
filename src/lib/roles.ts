@@ -95,18 +95,34 @@ export const canAccessPage = (userRole: UserRole, page: string): boolean => {
     return isAdmin(userRole)
   }
 
-  // Manager her yere erişebilir (admin sayfası / raporlar hariç — yukarıda kesildi)
+  // İhale Talepleri detay sayfası (/dashboard/tender-requests/[id]) yalnızca admin ve purchasing_officer
+  if (page.startsWith('/dashboard/tender-requests/')) {
+    return userRole === 'purchasing_officer'
+  }
+
+  // İhale Talepleri listesi yalnızca admin, site_manager ve purchasing_officer rollerine açıktır
+  if (page === 'tender-requests' || page === '/dashboard/tender-requests') {
+    return userRole === 'site_manager' || userRole === 'purchasing_officer'
+  }
+
+  // Manager her yere erişebilir (admin sayfası / raporlar / ihale talepleri hariç — yukarıda kesildi)
   if (userRole === 'manager') {
     return true
   }
 
-  // Site yöneticisi requests, inventory ve all-inventory sayfasına erişebilir.
+  // Site yöneticisi requests, tender-requests, inventory ve all-inventory sayfasına erişebilir.
   // Ürünler sayfası rol ile açılmaz; belirli depoda manage yetkisi layout'ta kontrol edilir.
   if (userRole === 'site_manager') {
     return page === 'requests' ||
       page === '/dashboard/requests' ||
       page === '/dashboard/requests/create' ||
       page.startsWith('/dashboard/requests/') ||
+      page === 'tender-requests' ||
+      page === '/dashboard/tender-requests' ||
+      page.startsWith('/dashboard/tender-requests/') ||
+      page === 'hakedis' ||
+      page === '/dashboard/hakedis' ||
+      page.startsWith('/dashboard/hakedis/') ||
       page === 'inventory' ||
       page === '/dashboard/inventory' ||
       page === 'all-inventory' ||
@@ -133,7 +149,7 @@ export const canAccessPage = (userRole: UserRole, page: string): boolean => {
       page.startsWith('/dashboard/brands/')
   }
 
-  // Purchasing officer dashboard, requests, inventory, products, orders, suppliers ve quote-comparison
+  // Purchasing officer dashboard, requests, tender-requests, inventory, products, orders, suppliers ve quote-comparison
   if (userRole === 'purchasing_officer') {
     return page === 'dashboard' ||
       page === '/dashboard' ||
@@ -141,6 +157,12 @@ export const canAccessPage = (userRole: UserRole, page: string): boolean => {
       page === '/dashboard/requests' ||
       page === '/dashboard/requests/create' ||
       page.startsWith('/dashboard/requests/') ||
+      page === 'tender-requests' ||
+      page === '/dashboard/tender-requests' ||
+      page.startsWith('/dashboard/tender-requests/') ||
+      page === 'hakedis' ||
+      page === '/dashboard/hakedis' ||
+      page.startsWith('/dashboard/hakedis/') ||
       page === 'inventory' ||
       page === '/dashboard/inventory' ||
       page === 'products' ||
@@ -158,6 +180,9 @@ export const canAccessPage = (userRole: UserRole, page: string): boolean => {
       page === 'contracts' ||
       page === '/dashboard/contracts' ||
       page.startsWith('/dashboard/contracts/') ||
+      page === 'hakedis' ||
+      page === '/dashboard/hakedis' ||
+      page.startsWith('/dashboard/hakedis/') ||
       page === 'invoice-processing' ||
       page === '/dashboard/invoice-processing' ||
       page.startsWith('/dashboard/invoice-processing/')
@@ -200,12 +225,15 @@ export const canAccessPage = (userRole: UserRole, page: string): boolean => {
       ))
   }
 
-  // Santiye depo yöneticisi - site_manager ile aynı yetkilere sahip
+  // Santiye depo yöneticisi - site_manager ile aynı yetkilere sahip (ihale talepleri hariç)
   if (userRole === 'santiye_depo_yonetici') {
     return page === 'requests' ||
       page === '/dashboard/requests' ||
       page === '/dashboard/requests/create' ||
       page.startsWith('/dashboard/requests/') ||
+      page === 'hakedis' ||
+      page === '/dashboard/hakedis' ||
+      page.startsWith('/dashboard/hakedis/') ||
       page === 'inventory' ||
       page === '/dashboard/inventory'
   }
@@ -260,9 +288,9 @@ export const getAccessibleMenuItems = (userRole: UserRole) => {
 
   // Admin tüm menülere erişebilir (admin menüsü dahil)
   if (userRole === 'admin') {
-    return ['dashboard', 'requests', 'offers', 'suppliers', 'contracts', 'quote-comparison', 'invoice-processing', 'sites', 'orders', 'products', 'brands', 'reports', 'admin', 'settings']
+    return ['dashboard', 'requests', 'tender-requests', 'offers', 'suppliers', 'contracts', 'hakedis', 'quote-comparison', 'invoice-processing', 'sites', 'orders', 'products', 'brands', 'reports', 'admin', 'settings']
   }
 
-  // Manager tüm menülere erişebilir (admin menüsü ve raporlar hariç)
+  // Manager tüm menülere erişebilir (admin menüsü, raporlar, ihale talepleri ve hakediş hariç)
   return ['dashboard', 'requests', 'offers', 'suppliers', 'contracts', 'quote-comparison', 'invoice-processing', 'sites', 'orders', 'products', 'brands', 'settings']
 }

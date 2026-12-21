@@ -1,6 +1,88 @@
 export type ContractStatus = 'active' | 'cancelled'
 export type ContractPartyKind = 'supplier' | 'subcontractor'
 export type ContractCategory = 'goods_and_services' | 'goods' | 'services'
+export type ContractDiscipline =
+  | 'insaat'
+  | 'mekanik'
+  | 'elektrik'
+  | 'satinalma'
+  | 'hizmet_alimi'
+
+export interface ContractExcelAddendum {
+  name?: string | null
+  number?: string | null
+  date?: string | null
+  scope?: string | null
+  end_date?: string | null
+  duration_days?: string | null
+  amount?: number | null
+  amount_raw?: string | null
+  currency?: string | null
+}
+
+export interface ContractExcelBlockDeadline {
+  scope?: string | null
+  end_date?: string | null
+  duration_days?: string | null
+}
+
+export interface ContractExcelDetails {
+  import_key?: string | null
+  source_sheet?: string | null
+  row_order?: string | null
+  company?: {
+    name?: string | null
+    addresses?: string[]
+    tax_numbers?: string[]
+    emails?: string[]
+    contact_persons?: string[]
+    phones?: string[]
+    ibans?: string[]
+  }
+  work_item?: string | null
+  contract_date_raw?: string | null
+  scope?: string | null
+  material_or_labor?: string | null
+  end_date_raw?: string | null
+  duration_days?: string | null
+  delivery_term?: string | null
+  price_type?: string | null
+  base_amount?: number | null
+  base_amount_raw?: string | null
+  base_currency?: string | null
+  total_amount?: number | null
+  total_amount_raw?: string | null
+  total_currency?: string | null
+  block_deadlines?: ContractExcelBlockDeadline[]
+  addenda?: ContractExcelAddendum[]
+  taxes_and_logistics?: {
+    vat?: string | null
+    customs?: string | null
+    withholding_tax?: string | null
+    shipping?: string | null
+    ihzarat_rate?: string | null
+    barter?: string | null
+  }
+  payments?: {
+    prepayment?: string | null
+    interim_payment?: string | null
+    final_payment?: string | null
+    advance?: string | null
+    advance_letter_term?: string | null
+    advance_check_term?: string | null
+    advance_repayment?: string | null
+  }
+  guarantees_and_penalties?: {
+    performance_guarantee?: string | null
+    performance_guarantee_term?: string | null
+    performance_guarantee_return?: string | null
+    retention_money?: string | null
+    retention_temp_acceptance?: string | null
+    retention_final_acceptance?: string | null
+    delay_penalty?: string | null
+    delay_penalty_cap?: string | null
+  }
+}
 
 export interface SupplierContract {
   id: string
@@ -16,6 +98,8 @@ export interface SupplierContract {
   budget_currency: string
   party_kind: ContractPartyKind
   contract_category: ContractCategory | null
+  contract_discipline: ContractDiscipline | null
+  contract_details?: ContractExcelDetails | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -127,6 +211,7 @@ export interface CreateContractInput {
   supplier_id: string
   party_kind?: ContractPartyKind
   contract_category?: ContractCategory | null
+  contract_discipline?: ContractDiscipline | null
   site_ids?: string[]
   title?: string
   contract_no?: string

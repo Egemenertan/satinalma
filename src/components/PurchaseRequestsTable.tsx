@@ -387,7 +387,8 @@ const fetchPurchaseRequests = async (
   unorderedOnly?: boolean,
   overdueOnly?: boolean,
   overdueRequestIds?: string[],
-  lateDeliveryOnly?: boolean
+  lateDeliveryOnly?: boolean,
+  onlyMine?: boolean
 ) => {
   const segments = key.split('/')
   const page = parseInt(segments[1] || '1', 10)
@@ -511,7 +512,7 @@ const fetchPurchaseRequests = async (
 
   /** IT WM: izin verilen malzeme gruplarındaki kalemleri olan talepler */
   let itWarehouseScopedIds: string[] | null = null
-  if (isItWarehouseManager) {
+  if (isItWarehouseManager && !onlyMine) {
     itWarehouseScopedIds = await fetchPurchaseRequestIdsVisibleToItWarehouseManager(supabase)
     if (!itWarehouseScopedIds.length) {
       return { requests: [], totalCount: 0 }
@@ -569,6 +570,10 @@ const fetchPurchaseRequests = async (
       itCountQuery = itCountQuery.eq('status', IT_STATUS_ONAYLANDI)
     }
 
+    if (onlyMine) {
+      itCountQuery = itCountQuery.eq('requested_by', user.id)
+    }
+
     if (mergedRequestIdFilter !== null) {
       itCountQuery = itCountQuery.in('id', mergedRequestIdFilter)
     }
@@ -621,6 +626,10 @@ const fetchPurchaseRequests = async (
       itRequestsQuery = itRequestsQuery.eq('status', IT_STATUS_ONAYLANDI)
     }
 
+    if (onlyMine) {
+      itRequestsQuery = itRequestsQuery.eq('requested_by', user.id)
+    }
+
     if (mergedRequestIdFilter !== null) {
       itRequestsQuery = itRequestsQuery.in('id', mergedRequestIdFilter)
     }
@@ -662,6 +671,9 @@ const fetchPurchaseRequests = async (
     .select('id', { count: 'exact', head: true })
     .is('deleted_at', null)
   
+  if (onlyMine) {
+    countQuery = countQuery.eq('requested_by', user.id)
+  } else {
   // Rol bazlı filtreleme (admin/manager/super_admin: site/departmana göre daraltma yok)
   if (!isItWorkflowElevatedRole(effectiveRole)) {
   if (effectiveRole === 'purchasing_officer') {
@@ -735,6 +747,7 @@ const fetchPurchaseRequests = async (
     const itOr = `requested_by.eq.${user.id},it_workflow_applies.eq.false,and(it_workflow_applies.eq.true,status.not.in.(it_incelemesinde,it_onaylandi))`
     countQuery = countQuery.or(itOr)
   }
+  }
   
   if (mergedRequestIdFilter !== null) {
     countQuery = countQuery.in('id', mergedRequestIdFilter)
@@ -783,6 +796,9 @@ const fetchPurchaseRequests = async (
     .range(from, to)
     .order('created_at', { ascending: false })
   
+  if (onlyMine) {
+    requestsQuery = requestsQuery.eq('requested_by', user.id)
+  } else {
   // Rol bazlı filtreleme (aynı mantık)
   if (!isItWorkflowElevatedRole(effectiveRole)) {
   if (effectiveRole === 'purchasing_officer') {
@@ -855,6 +871,7 @@ const fetchPurchaseRequests = async (
   if (listView === 'main' && !isItWorkflowElevatedRole(effectiveRole)) {
     const itOrR = `requested_by.eq.${user.id},it_workflow_applies.eq.false,and(it_workflow_applies.eq.true,status.not.in.(it_incelemesinde,it_onaylandi))`
     requestsQuery = requestsQuery.or(itOrR)
+  }
   }
   
   // Gelişmiş arama filtresi
@@ -1123,6 +1140,10 @@ export default function PurchaseRequestsTable({
     if (isReturningFromRequestCreate()) return 'all'
     return readRequestsNavigationState()?.deliveryStatusFilter ?? 'all'
   }) // Teslimat durumu filtresi
+  const [onlyMineFilter, setOnlyMineFilter] = useState<boolean>(() => {
+    if (isReturningFromRequestCreate()) return false
+    return readRequestsNavigationState()?.onlyMine ?? false
+  })
   const pendingRestoreScrollYRef = useRef<number | null>(null)
   if (pendingRestoreScrollYRef.current === null) {
     pendingRestoreScrollYRef.current = isReturningFromRequestCreate()
@@ -1400,8 +1421,9 @@ export default function PurchaseRequestsTable({
       statusFilter,
       locationFilter,
       deliveryStatusFilter,
+      onlyMine: onlyMineFilter,
     })
-  }, [currentPage, propListView, debouncedSearchTerm, statusFilter, locationFilter, deliveryStatusFilter])
+  }, [currentPage, propListView, debouncedSearchTerm, statusFilter, locationFilter, deliveryStatusFilter, onlyMineFilter])
   
   // Dropdown'ları dışarı tıklandığında kapat
   useEffect(() => {
@@ -1427,7 +1449,7 @@ export default function PurchaseRequestsTable({
   
   // SWR ile cache'li veri çekme - Gelişmiş arama ve filtreleme ile
   const { data, error, isLoading, mutate: refreshData } = useSWR(
-    `purchase_requests/${currentPage}/${pageSize}/${propListView}/${debouncedSearchTerm}/${statusFilter}/${locationFilter}/${unorderedOnlyFilter}/${overdueOnlyFilter}/${overdueOnlyFilter ? JSON.stringify(overdueRequestIds) : ''}/${lateDeliveryOnlyFilter}`,
+    `purchase_requests/${currentPage}/${pageSize}/${propListView}/${debouncedSearchTerm}/${statusFilter}/${locationFilter}/${unorderedOnlyFilter}/${overdueOnlyFilter}/${overdueOnlyFilter ? JSON.stringify(overdueRequestIds) : ''}/${lateDeliveryOnlyFilter}/${onlyMineFilter}`,
     () => fetchPurchaseRequests(
     `purchase_requests/${currentPage}/${pageSize}/${propListView}`,
       userRole,
@@ -1437,7 +1459,8 @@ export default function PurchaseRequestsTable({
       unorderedOnlyFilter,
       overdueOnlyFilter,
       overdueRequestIds,
-      lateDeliveryOnlyFilter
+      lateDeliveryOnlyFilter,
+      onlyMineFilter
     ),
     {
       revalidateOnFocus: false,
@@ -1636,7 +1659,8 @@ export default function PurchaseRequestsTable({
     if (
       userRole === 'site_manager' &&
       activeTab === 'approval_pending' &&
-      propListView !== 'it'
+      propListView !== 'it' &&
+      !onlyMineFilter
     ) {
       const approvalPendingStatuses = ['kısmen gönderildi', 'depoda mevcut değil', 'ana depoda yok']
       if (!approvalPendingStatuses.includes(req.status)) {
@@ -1761,6 +1785,7 @@ export default function PurchaseRequestsTable({
       draft: { label: 'Taslak', className: 'bg-gray-100 text-gray-700 border-0' },
       pending: { label: 'Beklemede', className: 'bg-[#FEF08A] text-[#713F12] border-0' },
       beklemede: { label: 'Ana depo kontrolü yapılıyor', className: 'bg-[#FACC15] text-[#422006] border-0' },
+      bekliyor: { label: 'Ana depo kontrolü yapılıyor', className: 'bg-[#FACC15] text-[#422006] border-0' },
       'onay bekliyor': { label: 'Onay Bekliyor', className: 'bg-[#FEF08A] text-[#713F12] border-0' },
       'onay_bekliyor': { label: 'Onay Bekliyor', className: 'bg-[#FEF08A] text-[#713F12] border-0' },
       'departman_onayı_bekliyor': { label: '🔔 Departman Onayı Bekliyor', className: 'bg-[#FEF08A] text-[#713F12] border-0' },
@@ -1792,7 +1817,12 @@ export default function PurchaseRequestsTable({
     }
 
     // Database'den gelen status'u direkt kullan - trigger zaten doğru güncelliyor
-    const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.draft
+    // Bilinmeyen bir status için "Taslak"a düşmek yanıltıcı olur (ör. eşleşmesi unutulan bir status
+    // "Taslak" gibi görünür) - bunun yerine ham status metnini göster.
+    const config = statusConfig[status as keyof typeof statusConfig] || {
+      label: status || 'Taslak',
+      className: 'bg-gray-100 text-gray-700 border-0'
+    }
 
     return (
       <div className="flex flex-col gap-1">
@@ -1885,6 +1915,7 @@ export default function PurchaseRequestsTable({
         statusFilter,
         locationFilter,
         deliveryStatusFilter,
+        onlyMine: onlyMineFilter,
         scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
       })
       router.push(`/dashboard/requests/${request.id}/offers`)
@@ -2393,6 +2424,24 @@ export default function PurchaseRequestsTable({
                   </button>
                 )}
               </div>
+
+              {/* Kendi Taleplerim Filtresi */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlyMineFilter((prev) => !prev)
+                  setCurrentPage(1)
+                }}
+                aria-pressed={onlyMineFilter}
+                className={`inline-flex items-center gap-2 h-10 px-4 rounded-full text-sm font-medium border transition-colors shrink-0 ${
+                  onlyMineFilter
+                    ? 'bg-brand-dark text-white border-brand-dark hover:bg-brand-dark/90'
+                    : 'bg-white text-brand-dark border-brand-border hover:bg-brand-grayBg'
+                }`}
+              >
+                <User className="w-4 h-4" />
+                <span>Kendi Taleplerim</span>
+              </button>
               
               {/* Mobile Filtre Butonu */}
               <div className="md:hidden relative">
@@ -2569,9 +2618,23 @@ export default function PurchaseRequestsTable({
               </div>
               
               {/* Aktif Filtreler */}
-              {(statusFilter !== 'all' || locationFilter !== 'all' || deliveryStatusFilter !== 'all' || unorderedOnlyFilter || overdueOnlyFilter || lateDeliveryOnlyFilter) && (
+              {(statusFilter !== 'all' || locationFilter !== 'all' || deliveryStatusFilter !== 'all' || unorderedOnlyFilter || overdueOnlyFilter || lateDeliveryOnlyFilter || onlyMineFilter) && (
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs text-gray-500">Filtreler:</span>
+
+                  {onlyMineFilter && (
+                    <Badge
+                      variant="outline"
+                      className="bg-brand-dark text-white border-0 gap-1 cursor-pointer hover:bg-brand-dark/90"
+                      onClick={() => {
+                        setOnlyMineFilter(false)
+                        setCurrentPage(1)
+                      }}
+                    >
+                      Kendi Taleplerim
+                      <X className="w-3 h-3" />
+                    </Badge>
+                  )}
                   
                   {/* Siparişi Verilmemiş Filtresi */}
                   {unorderedOnlyFilter && (
@@ -2667,7 +2730,9 @@ export default function PurchaseRequestsTable({
                       setStatusFilter('all')
                       setLocationFilter('all')
                       setDeliveryStatusFilter('all')
+                      setOnlyMineFilter(false)
                       setUnorderedOnlyFilter(false)
+                      setCurrentPage(1)
                       if (onUnorderedFilterChange) {
                         onUnorderedFilterChange(false)
                       }
@@ -2850,8 +2915,10 @@ export default function PurchaseRequestsTable({
                 <div className="flex flex-col items-center gap-2">
                   <Package className="w-8 h-8 text-gray-300" />
                   <span>
-                    {searchTerm.trim() || statusFilter !== 'all' || locationFilter !== 'all'
-                      ? 'Aramanıza uygun talep bulunamadı'
+                    {searchTerm.trim() || statusFilter !== 'all' || locationFilter !== 'all' || onlyMineFilter
+                      ? onlyMineFilter && !searchTerm.trim() && statusFilter === 'all' && locationFilter === 'all'
+                        ? 'Henüz oluşturduğunuz bir talep bulunamadı'
+                        : 'Aramanıza uygun talep bulunamadı'
                       : 'Henüz talep bulunamadı'
                     }
                   </span>
