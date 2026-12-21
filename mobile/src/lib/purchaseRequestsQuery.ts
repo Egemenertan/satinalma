@@ -422,7 +422,7 @@ function applyRoleScope(query: any, effectiveRole: string, userId: string, profi
     }
     return query.eq('requested_by', userId)
   }
-  if (effectiveRole === 'site_personnel') {
+  if (effectiveRole === 'site_personnel' || effectiveRole === 'santiye_depo_siparis') {
     return query.eq('requested_by', userId)
   }
   if (effectiveRole === 'department_head') {
@@ -436,7 +436,7 @@ function applyRoleScope(query: any, effectiveRole: string, userId: string, profi
   if (effectiveRole === 'warehouse_manager') {
     return query.neq('status', 'departman_onayı_bekliyor')
   }
-  if (effectiveRole === 'santiye_depo' || effectiveRole === 'santiye_depo_siparis') {
+  if (effectiveRole === 'santiye_depo') {
     if (userSiteIds.length > 0) {
       return query.in('site_id', userSiteIds).neq('status', 'onay_bekliyor')
     }

@@ -129,8 +129,19 @@ const fetchRequestAlerts = async () => {
         const { data: overdueData } = await supabase.rpc('get_overdue_deliveries_count', {
           user_site_ids: userSiteIds
         })
-        overdueDeliveriesCount = overdueData?.length || 0
-        overdueRequestIds = overdueData?.map((item: { request_id: string }) => item.request_id) || []
+        let filteredOverdueIds: string[] = overdueData?.map((item: { request_id: string }) => item.request_id) || []
+        if (profile?.role === 'santiye_depo_siparis' && filteredOverdueIds.length > 0) {
+          const { data: ownOverdueRows } = await excludeSoftDeletedRequests(
+            supabase
+              .from('purchase_requests')
+              .select('id')
+          )
+            .in('id', filteredOverdueIds)
+            .eq('requested_by', user.id)
+          filteredOverdueIds = ownOverdueRows?.map((row: { id: string }) => row.id) || []
+        }
+        overdueDeliveriesCount = filteredOverdueIds.length
+        overdueRequestIds = filteredOverdueIds
       } catch (err) {
         console.warn('Overdue deliveries count failed:', err)
       }

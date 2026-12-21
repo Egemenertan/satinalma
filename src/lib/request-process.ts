@@ -1,5 +1,6 @@
 import { SPECIAL_SITE_ID } from '@/lib/constants'
 import { departmentsMatch, IT_WORKFLOW_STATUSES } from '@/lib/it-workflow'
+import { pickGmoDepartmentApprovers } from '@/lib/gmo-department-approval'
 import {
   getActivityRoleLabel,
   type RequestActivityItem,
@@ -251,6 +252,14 @@ function buildTemplate(
   const warehouseNames = formatPeopleNames(assignees.warehouseManagers)
   const siteManagerNames = formatPeopleNames(siteManagers.length > 0 ? siteManagers : assignees.siteWarehouseLeads)
   const departmentHeadNames = formatPeopleNames(departmentHeads)
+  // GMO departman onayı: department_head yoksa aynı departmanın site_manager'ı onaylar
+  const gmoDepartmentApprovers = pickGmoDepartmentApprovers(
+    [...assignees.departmentHeads, ...assignees.siteManagers],
+    request.department
+  )
+  const departmentApproverNames = formatPeopleNames(
+    gmoDepartmentApprovers.length > 0 ? gmoDepartmentApprovers : departmentHeads
+  )
 
   const created = {
     id: 'created',
@@ -305,7 +314,7 @@ function buildTemplate(
         id: 'department_approval',
         title: 'Departman onayı',
         roleLabel: 'Departman Yöneticisi',
-        assigneeName: departmentHeadNames,
+        assigneeName: departmentApproverNames,
       },
       {
         id: 'warehouse_check',

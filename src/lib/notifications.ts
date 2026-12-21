@@ -2,6 +2,7 @@ import { createClient } from './supabase/client';
 import { SPECIAL_SITE_ID } from './constants';
 import { isPazarlamaDepartment, IT_STATUS_INCELEMEDE, normalizeMaterialGroupToken } from './it-workflow';
 import { isConstructionWarehouseQueueSite } from './site-kind';
+import { fetchGmoDepartmentApprovers } from './gmo-department-approval';
 
 // EmailService artık API route üzerinden çağrılıyor (nodemailer client-side'da çalışmaz)
 
@@ -599,26 +600,13 @@ export class NotificationService {
   static async notifyDepartmentHeadForApproval(requestId: string, department: string): Promise<void> {
     try {
       const supabase = createClient()
-      const GMO_SITE_ID = '18e8e316-1291-429d-a591-5cec97d235b7'
-      
       console.log(`📧 Department head bildirimi gönderiliyor: ${department} departmanı için request ${requestId}`)
       
-      // Belirtilen departmandaki department_head kullanıcılarını bul
-      const { data: departmentHeads, error: headsError } = await supabase
-        .from('profiles')
-        .select('id, email, full_name')
-        .eq('role', 'department_head')
-        .contains('site_id', [GMO_SITE_ID])
-        .eq('department', department)
-        .eq('is_active', true)
+      // Departman onaycıları: department_head; departmanda yoksa aynı departmanın site_manager'ı
+      const departmentHeads = await fetchGmoDepartmentApprovers(supabase, department)
 
-      if (headsError) {
-        console.error('❌ Department head sorgu hatası:', headsError)
-        return
-      }
-
-      if (!departmentHeads || departmentHeads.length === 0) {
-        console.warn(`⚠️ ${department} departmanında aktif department_head bulunamadı`)
+      if (departmentHeads.length === 0) {
+        console.warn(`⚠️ ${department} departmanında aktif departman onaycısı bulunamadı`)
         return
       }
 

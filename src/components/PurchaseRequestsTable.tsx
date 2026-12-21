@@ -695,8 +695,8 @@ const fetchPurchaseRequests = async (
       // Site ID'si yoksa sadece kendi oluşturduğu talepleri göster
       countQuery = countQuery.eq('requested_by', user.id)
     }
-  } else if (effectiveRole === 'site_personnel') {
-    // Site personnel sadece kendi oluşturduğu talepleri görebilir
+  } else if (effectiveRole === 'site_personnel' || effectiveRole === 'santiye_depo_siparis') {
+    // Site personnel ve şantiye depo (sipariş) sadece kendi oluşturduğu talepleri görebilir
     countQuery = countQuery.eq('requested_by', user.id)
   } else if (effectiveRole === 'department_head') {
     // Department head: Kendi oluşturduğu tüm talepler + GMO departman talepleri
@@ -709,7 +709,7 @@ const fetchPurchaseRequests = async (
   } else if (effectiveRole === 'warehouse_manager') {
     // Warehouse Manager: departman_onayı_bekliyor statusunu görmesin
     countQuery = countQuery.neq('status', 'departman_onayı_bekliyor')
-  } else if (effectiveRole === 'santiye_depo' || effectiveRole === 'santiye_depo_siparis') {
+  } else if (effectiveRole === 'santiye_depo') {
     // Santiye depo kullanıcıları kendi sitelerinin taleplerini görebilir ama 'onay_bekliyor' statusundakileri görmez
     if (profile?.site_id) {
       countQuery = countQuery
@@ -820,8 +820,8 @@ const fetchPurchaseRequests = async (
       // Site ID'si yoksa sadece kendi oluşturduğu talepleri göster
       requestsQuery = requestsQuery.eq('requested_by', user.id)
     }
-  } else if (effectiveRole === 'site_personnel') {
-    // Site personnel sadece kendi oluşturduğu talepleri görebilir
+  } else if (effectiveRole === 'site_personnel' || effectiveRole === 'santiye_depo_siparis') {
+    // Site personnel ve şantiye depo (sipariş) sadece kendi oluşturduğu talepleri görebilir
     requestsQuery = requestsQuery.eq('requested_by', user.id)
   } else if (effectiveRole === 'department_head') {
     // Department head: Kendi oluşturduğu tüm talepler + GMO departman talepleri
@@ -834,7 +834,7 @@ const fetchPurchaseRequests = async (
   } else if (effectiveRole === 'warehouse_manager') {
     // Warehouse Manager: departman_onayı_bekliyor statusunu görmesin
     requestsQuery = requestsQuery.neq('status', 'departman_onayı_bekliyor')
-  } else if (effectiveRole === 'santiye_depo' || effectiveRole === 'santiye_depo_siparis') {
+  } else if (effectiveRole === 'santiye_depo') {
     // Santiye depo kullanıcıları kendi sitelerinin taleplerini görebilir ama 'onay_bekliyor' statusundakileri görmez
     if (profile?.site_id) {
       requestsQuery = requestsQuery
