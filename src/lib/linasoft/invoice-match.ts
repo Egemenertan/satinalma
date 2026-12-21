@@ -1,7 +1,19 @@
 import 'server-only'
 
 import { fetchCariListesi, fetchStokListesi, type LinasoftCariListItem, type LinasoftStokItem } from './client'
-import { barcodeCheckOk, type ScannedInvoice, type ScannedInvoiceLine } from './invoice-ocr'
+import { barcodeCheckOk } from './barcode'
+import type { ScannedInvoice, ScannedInvoiceLine } from './invoice-ocr'
+import {
+  barcodeKey,
+  buildProductIndex,
+  digits,
+  fold,
+  nearBarcodeMatches,
+  scoreProducts,
+  tokenize,
+  wordCoverage,
+  type ProductIndex,
+} from './stock-matching'
 
 /**
  * Okunan faturayı Linasoft'un cari (tedarikçi) ve stok (ürün) kartlarıyla
@@ -38,76 +50,80 @@ export interface MatchedInvoice {
   lines: MatchedLine[]
 }
 
-const digits = (value: string) => value.replace(/\D/g, '')
-/** Barkod karşılaştırmasında baştaki sıfırları yok say (tarayıcı/yazıcı eklenip çıkarabiliyor). */
-const barcodeKey = (value: string): string => {
-  const d = digits(value).replace(/^0+/, '')
-  return d.length >= 6 ? d : ''
-}
-
-const STOP_WORDS = new Set([
-  'ml', 'gr', 'g', 'kg', 'lt', 'l', 'cl', 'adet', 'ad', 'x', 'li', 'lu', 'lı', 'lü', 've',
-  'ltd', 'tic', 'san', 'şti', 'sti', 'a.ş', 'as',
-])
-
-function tokens(value: string): string[] {
-  return value
-    .toLocaleLowerCase('tr-TR')
-    .replace(/(\d+)\s*(ml|gr|g|kg|lt|l|cl)\b/g, '$1$2')
-    .split(/[^0-9a-zçğıöşü]+/)
-    .filter((token) => token.length >= 2 && !STOP_WORDS.has(token))
-}
-
-/** Fatura metninin, ürün/cari adında geçen kelime oranı. */
-function similarity(invoiceText: string[], targetWords: Set<string>): number {
-  if (invoiceText.length === 0) return 0
-  let hits = 0
-  for (const token of invoiceText) {
-    if (targetWords.has(token) || [...targetWords].some((word) => word.length >= 4 && (word.startsWith(token) || token.startsWith(word)))) {
-      hits++
-    }
-  }
-  return hits / invoiceText.length
-}
+/** Bu eşiğin üstünde ve rakiplerinden belirgin ayrışan aday otomatik önerilir. */
+const SUGGEST_SCORE = 0.72
+const SUGGEST_GAP = 0.12
+const CANDIDATE_SCORE = 0.45
+/** Dahili stok koduyla tutan ama adı hiç benzemeyen kart, tedarikçi kodu çakışması sayılır. */
+const CODE_NAME_MIN_SCORE = 0.3
 
 function matchLine(
   scanned: ScannedInvoiceLine,
+  index: ProductIndex,
   byBarcode: Map<string, LinasoftStokItem>,
-  byKodu: Map<number, LinasoftStokItem>,
-  named: { product: LinasoftStokItem; words: Set<string> }[]
+  byKodu: Map<number, LinasoftStokItem>
 ): MatchedLine {
   const key = barcodeKey(scanned.productCode)
-  const codeWarning = barcodeCheckOk(scanned.productCode) === false
+  const barcodeBad = barcodeCheckOk(scanned.productCode) === false
+  let codeWarning = barcodeBad
     ? `Kod ${scanned.productCode} hatalı okunmuş olabilir (barkod kontrol hanesi tutmuyor).`
     : null
 
   const byBarcodeHit = key ? byBarcode.get(key) : undefined
   if (byBarcodeHit) return { scanned, match: { status: 'code', product: byBarcodeHit, candidates: [] }, codeWarning }
 
+  const scored = scoreProducts(index, scanned.description)
+  const scoreOf = new Map(scored.map((entry) => [entry.index, entry.score]))
+
   const numericCode = Number(digits(scanned.productCode))
   const byKoduHit = Number.isFinite(numericCode) && numericCode > 0 ? byKodu.get(numericCode) : undefined
-  if (byKoduHit) return { scanned, match: { status: 'code', product: byKoduHit, candidates: [] }, codeWarning }
+  if (byKoduHit) {
+    const hitIndex = index.entries.findIndex((entry) => entry.product === byKoduHit)
+    const nameScore = scoreOf.get(hitIndex) ?? 0
+    // Açıklama yoksa kod tek kanıttır; varsa ad da en azından uzaktan benzemeli.
+    if (!scanned.description.trim() || nameScore >= CODE_NAME_MIN_SCORE) {
+      return { scanned, match: { status: 'code', product: byKoduHit, candidates: [] }, codeWarning }
+    }
+  }
 
-  const words = tokens(scanned.description)
-  const ranked = named
-    .map(({ product, words: productWords }) => ({ product, score: similarity(words, productWords) }))
-    .filter((entry) => entry.score >= 0.5)
-    .sort((a, b) => b.score - a.score)
+  const candidates = scored
+    .filter((entry) => entry.score >= CANDIDATE_SCORE)
     .slice(0, 5)
-  const candidates = ranked.map((entry) => entry.product)
+    .map((entry) => index.entries[entry.index].product)
 
-  if (ranked.length > 0 && ranked[0].score >= 0.75 && (ranked.length === 1 || ranked[0].score - ranked[1].score >= 0.15)) {
-    return { scanned, match: { status: 'suggested', product: ranked[0].product, candidates }, codeWarning }
+  // Bir rakamı yanlış okunmuş barkod: tek adayı öner, kullanıcı onaylasın.
+  if (!byBarcodeHit && key) {
+    const near = nearBarcodeMatches(index, scanned.productCode)
+    if (near.length === 1) {
+      const product = index.entries[near[0]].product
+      codeWarning = `Kod ${scanned.productCode} stokta birebir yok; bir rakamı farklı olan ${product.adi} önerildi.`
+      return {
+        scanned,
+        match: { status: 'suggested', product, candidates: [product, ...candidates.filter((candidate) => candidate !== product)].slice(0, 5) },
+        codeWarning,
+      }
+    }
+  }
+
+  const top = scored[0]
+  const second = scored[1]
+  if (
+    top &&
+    top.score >= SUGGEST_SCORE &&
+    !top.sizeConflict &&
+    (!second || top.score - second.score >= SUGGEST_GAP)
+  ) {
+    return { scanned, match: { status: 'suggested', product: index.entries[top.index].product, candidates }, codeWarning }
   }
   return { scanned, match: { status: 'missing', product: null, candidates }, codeWarning }
 }
 
 function matchSupplier(invoice: ScannedInvoice, accounts: LinasoftCariListItem[]): { supplier: MatchedSupplier | null; candidates: LinasoftCariListItem[] } {
-  const words = tokens(invoice.supplierName)
+  const words = tokenize(invoice.supplierName).words
   if (words.length === 0) return { supplier: null, candidates: [] }
 
   const ranked = accounts
-    .map((account) => ({ account, score: similarity(words, new Set(tokens(account.cariUnvani))) }))
+    .map((account) => ({ account, score: wordCoverage(words, new Set(tokenize(account.cariUnvani).words)) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 6)
@@ -126,6 +142,7 @@ const CATALOG_TTL_MS = 5 * 60 * 1000
 interface MatchCatalog {
   accounts: LinasoftCariListItem[]
   products: LinasoftStokItem[]
+  index: ProductIndex
 }
 
 let catalogCache: { firmaId: number; at: number; value: MatchCatalog } | null = null
@@ -142,7 +159,7 @@ export function loadMatchCatalogs(firmaId: number): Promise<MatchCatalog> {
     fetchStokListesi(firmaId).then((list) => list.filter((product) => !product.pasifMi)),
   ])
     .then(([accounts, products]) => {
-      const value = { accounts, products }
+      const value = { accounts, products, index: buildProductIndex(products) }
       catalogCache = { firmaId, at: Date.now(), value }
       return value
     })
@@ -168,7 +185,7 @@ async function fetchAllAccounts(firmaId: number): Promise<LinasoftCariListItem[]
 }
 
 export async function matchScannedInvoice(invoice: ScannedInvoice, options: { firmaId: number }): Promise<MatchedInvoice> {
-  const { accounts, products } = await loadMatchCatalogs(options.firmaId)
+  const { accounts, products, index } = await loadMatchCatalogs(options.firmaId)
 
   const byBarcode = new Map<string, LinasoftStokItem>()
   const byKodu = new Map<number, LinasoftStokItem>()
@@ -177,41 +194,42 @@ export async function matchScannedInvoice(invoice: ScannedInvoice, options: { fi
     if (key && !byBarcode.has(key)) byBarcode.set(key, product)
     if (product.kodu && !byKodu.has(product.kodu)) byKodu.set(product.kodu, product)
   }
-  const named = products.map((product) => ({ product, words: new Set(tokens(product.adi)) }))
-
-  const lines = invoice.lines.map((scanned) => matchLine(scanned, byBarcode, byKodu, named))
+  const lines = invoice.lines.map((scanned) => matchLine(scanned, index, byBarcode, byKodu))
   const { supplier, candidates: supplierCandidates } = matchSupplier(invoice, accounts)
 
   return { invoice, supplier, supplierCandidates, lines }
 }
 
 export async function searchLinasoftSuppliers(firmaId: number, query: string): Promise<LinasoftCariListItem[]> {
-  const needle = query.trim().toLocaleLowerCase('tr-TR')
+  const needle = fold(query.trim())
   if (needle.length < 2) return []
   const { accounts } = await loadMatchCatalogs(firmaId)
-  const words = tokens(needle)
+  const words = tokenize(needle).words
   return accounts
-    .filter((account) => account.cariUnvani.toLocaleLowerCase('tr-TR').includes(needle) || similarity(words, new Set(tokens(account.cariUnvani))) >= 0.5)
+    .filter((account) => fold(account.cariUnvani).includes(needle) || wordCoverage(words, new Set(tokenize(account.cariUnvani).words)) >= 0.5)
     .slice(0, 20)
 }
 
 export async function searchLinasoftProducts(firmaId: number, query: string): Promise<LinasoftStokItem[]> {
-  const needle = query.trim().toLocaleLowerCase('tr-TR')
+  const needle = fold(query.trim())
   if (needle.length < 2) return []
-  const { products } = await loadMatchCatalogs(firmaId)
+  const { products, index } = await loadMatchCatalogs(firmaId)
   const digitsNeedle = digits(needle)
-  const words = tokens(needle)
   const exact: LinasoftStokItem[] = []
-  const partial: LinasoftStokItem[] = []
+  const contains: LinasoftStokItem[] = []
   for (const product of products) {
     if (product.pasifMi) continue
     if (digitsNeedle && (digits(product.barkod) === digitsNeedle || String(product.kodu) === digitsNeedle)) {
       exact.push(product)
-      continue
+    } else if (fold(product.adi).includes(needle)) {
+      contains.push(product)
     }
-    const nameLower = product.adi.toLocaleLowerCase('tr-TR')
-    if (nameLower.includes(needle) || similarity(words, new Set(tokens(product.adi))) >= 0.5) partial.push(product)
-    if (exact.length + partial.length >= 60) break
   }
-  return [...exact, ...partial].slice(0, 20)
+  const ranked = scoreProducts(index, needle)
+    .filter((entry) => entry.score >= CANDIDATE_SCORE)
+    .map((entry) => index.entries[entry.index].product)
+  const seen = new Set<LinasoftStokItem>()
+  return [...exact, ...contains, ...ranked]
+    .filter((product) => !product.pasifMi && !seen.has(product) && seen.add(product))
+    .slice(0, 20)
 }
